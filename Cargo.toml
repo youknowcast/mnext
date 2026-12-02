@@ -1,0 +1,13 @@
+[package]
+name = "mnext"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "mnext"
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[[bin]]
+name = "mnext"
+path = "src/main.rs"

@@ -1,0 +1,281 @@
+#![allow(clippy::missing_safety_doc)]
+
+use crate::analysis::{analyze, Analysis};
+use crate::connection::Connection;
+use crate::learning::Learning;
+use crate::lexicon::Lexicon;
+use crate::profile::Profile;
+use crate::romaji;
+use std::ffi::{CStr, CString};
+use std::os::raw::c_char;
+use std::path::Path;
+use std::ptr::null_mut;
+
+pub struct Engine {
+    lexicon: Lexicon,
+    connection: Connection,
+    learning: Learning,
+}
+
+fn text(value: *const c_char) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(value) }
+        .to_str()
+        .ok()
+        .map(str::to_string)
+}
+
+fn profile_of(value: i32) -> Profile {
+    match value {
+        1 => Profile::Gendai,
+        2 => Profile::Maruya,
+        _ => Profile::Kyu,
+    }
+}
+
+fn into_c(value: String) -> *mut c_char {
+    CString::new(value)
+        .map(CString::into_raw)
+        .unwrap_or(null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn mnext_engine_new(
+    forms: *const c_char,
+    connection: *const c_char,
+    learning: *const c_char,
+) -> *mut Engine {
+    let (Some(forms), Some(connection), Some(learning)) =
+        (text(forms), text(connection), text(learning))
+    else {
+        return null_mut();
+    };
+    let (Ok(lexicon), Ok(connection)) = (
+        Lexicon::load(Path::new(&forms)),
+        Connection::load(Path::new(&connection)),
+    ) else {
+        return null_mut();
+    };
+    Box::into_raw(Box::new(Engine {
+        lexicon,
+        connection,
+        learning: Learning::load(learning.into()),
+    }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_engine_free(engine: *mut Engine) {
+    if !engine.is_null() {
+        drop(Box::from_raw(engine));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mnext_kana(input: *const c_char) -> *mut c_char {
+    let Some(input) = text(input) else {
+        return null_mut();
+    };
+    into_c(romaji::to_kana(&input))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_convert(
+    engine: *mut Engine,
+    input: *const c_char,
+    profile: i32,
+) -> *mut c_char {
+    if engine.is_null() {
+        return null_mut();
+    }
+    let Some(input) = text(input) else {
+        return null_mut();
+    };
+    let engine = &*engine;
+    let reading = romaji::to_kana(&input);
+    let Some(analysis) = analyze(
+        &engine.lexicon,
+        &reading,
+        &engine.connection,
+        &engine.learning,
+    ) else {
+        return null_mut();
+    };
+    into_c(analysis.text(&engine.lexicon, profile_of(profile)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_analyze(engine: *mut Engine, input: *const c_char) -> *mut Analysis {
+    if engine.is_null() {
+        return null_mut();
+    }
+    let Some(input) = text(input) else {
+        return null_mut();
+    };
+    let engine = &*engine;
+    let reading = romaji::to_kana(&input);
+    match analyze(
+        &engine.lexicon,
+        &reading,
+        &engine.connection,
+        &engine.learning,
+    ) {
+        Some(analysis) => Box::into_raw(Box::new(analysis)),
+        None => null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_analysis_free(analysis: *mut Analysis) {
+    if !analysis.is_null() {
+        drop(Box::from_raw(analysis));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_segment_count(analysis: *const Analysis) -> i32 {
+    if analysis.is_null() {
+        return 0;
+    }
+    (*analysis).segment_count() as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_candidate_count(analysis: *const Analysis, segment: i32) -> i32 {
+    if analysis.is_null() || segment < 0 {
+        return 0;
+    }
+    (*analysis).candidate_count(segment as usize) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_choice(analysis: *const Analysis, segment: i32) -> i32 {
+    if analysis.is_null() || segment < 0 {
+        return 0;
+    }
+    let analysis = &*analysis;
+    analysis.choices.get(segment as usize).copied().unwrap_or(0) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_current(analysis: *const Analysis) -> i32 {
+    if analysis.is_null() {
+        return 0;
+    }
+    (*analysis).current as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_choose(analysis: *mut Analysis, segment: i32, candidate: i32) {
+    if analysis.is_null() || segment < 0 || candidate < 0 {
+        return;
+    }
+    (*analysis).choose(segment as usize, candidate as usize);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_cycle(analysis: *mut Analysis, segment: i32) {
+    if analysis.is_null() || segment < 0 {
+        return;
+    }
+    (*analysis).cycle(segment as usize);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_shift(analysis: *mut Analysis, delta: i32) {
+    if analysis.is_null() {
+        return;
+    }
+    (*analysis).shift(delta as isize);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_surface(
+    engine: *const Engine,
+    analysis: *const Analysis,
+    segment: i32,
+    profile: i32,
+) -> *mut c_char {
+    if engine.is_null() || analysis.is_null() || segment < 0 {
+        return null_mut();
+    }
+    let engine = &*engine;
+    let analysis = &*analysis;
+    into_c(
+        analysis
+            .surface(&engine.lexicon, segment as usize, profile_of(profile))
+            .to_string(),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_candidate_surface(
+    engine: *const Engine,
+    analysis: *const Analysis,
+    segment: i32,
+    candidate: i32,
+    profile: i32,
+) -> *mut c_char {
+    if engine.is_null() || analysis.is_null() || segment < 0 || candidate < 0 {
+        return null_mut();
+    }
+    let engine = &*engine;
+    let analysis = &*analysis;
+    let Some(list) = analysis.candidates.get(segment as usize) else {
+        return null_mut();
+    };
+    let Some(entry) = list.get(candidate as usize) else {
+        return null_mut();
+    };
+    into_c(
+        engine
+            .lexicon
+            .surface(*entry, profile_of(profile))
+            .to_string(),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_text(
+    engine: *const Engine,
+    analysis: *const Analysis,
+    profile: i32,
+) -> *mut c_char {
+    if engine.is_null() || analysis.is_null() {
+        return null_mut();
+    }
+    let engine = &*engine;
+    let analysis = &*analysis;
+    into_c(analysis.text(&engine.lexicon, profile_of(profile)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_learn(engine: *mut Engine, analysis: *const Analysis) {
+    if engine.is_null() || analysis.is_null() {
+        return;
+    }
+    let engine = &mut *engine;
+    let analysis = &*analysis;
+    let mut pairs = Vec::new();
+    for position in 0..analysis.segment_count() {
+        let Some(entry) = analysis.entry(position) else {
+            continue;
+        };
+        let segment = &analysis.segments[position];
+        pairs.push((
+            analysis.reading[segment.begin..segment.end].to_string(),
+            engine.lexicon.entry(entry).modern.to_string(),
+        ));
+    }
+    for (reading, modern) in pairs {
+        engine.learning.record(&reading, &modern);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_free_string(value: *mut c_char) {
+    if !value.is_null() {
+        drop(CString::from_raw(value));
+    }
+}

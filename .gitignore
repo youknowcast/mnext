@@ -1,0 +1,10 @@
+/target/
+__pycache__/
+*.pyc
+data/mozc/
+data/forms.bin
+data/connection.bin
+data/fixture.bin
+fcitx5/build/
+data/learning.tsv
+local/

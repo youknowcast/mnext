@@ -1,0 +1,193 @@
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use mnext::analysis::analyze;
+use mnext::connection::Connection;
+use mnext::convert::{best_path, NoPreference};
+use mnext::learning::Learning;
+use mnext::lexicon::Lexicon;
+use mnext::profile::Profile;
+use mnext::romaji;
+
+struct Data {
+    lexicon: Lexicon,
+    connection: Connection,
+}
+
+fn data() -> &'static Data {
+    static DATA: OnceLock<Data> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
+        Data {
+            lexicon: Lexicon::load(&directory.join("forms.bin")).expect("forms.bin"),
+            connection: Connection::load(&directory.join("connection.bin"))
+                .expect("connection.bin"),
+        }
+    })
+}
+
+fn convert(input: &str, profile: Profile) -> String {
+    let data = data();
+    let reading = romaji::to_kana(input);
+    let path = best_path(&data.lexicon, &reading, &data.connection, &NoPreference).expect("path");
+    path.iter()
+        .map(|segment| data.lexicon.surface(segment.entry, profile))
+        .collect()
+}
+
+fn candidates(input: &str, profile: Profile) -> Vec<String> {
+    let data = data();
+    let reading = romaji::to_kana(input);
+    data.lexicon
+        .candidates(&reading, 0, reading.len())
+        .iter()
+        .map(|index| {
+            format!(
+                "{}→{}",
+                data.lexicon.entry(*index).modern,
+                data.lexicon.surface(*index, profile)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn souiu_in_both_profiles() {
+    assert_eq!(convert("souiu", Profile::Kyu), "さういふ");
+    assert_eq!(convert("souiu", Profile::Maruya), "さういふ");
+}
+
+#[test]
+fn souiubenkai_differs_by_profile() {
+    assert_eq!(convert("souiubenkai", Profile::Kyu), "さういふ辯解");
+    assert_eq!(convert("souiubenkai", Profile::Maruya), "さういふ弁解");
+}
+
+#[test]
+fn long_span_converts_in_one_pass() {
+    assert_eq!(
+        convert("souiubenkaihairanai", Profile::Kyu),
+        "さういふ辯解は要らない"
+    );
+    assert_eq!(
+        convert("souiubenkaihairanai", Profile::Maruya),
+        "さういふ弁解は要らない"
+    );
+}
+
+#[test]
+fn kanji_follow_the_profile() {
+    assert_eq!(convert("bungakubu", Profile::Kyu), "文學部");
+    assert_eq!(convert("bungakubu", Profile::Maruya), "文学部");
+    assert_eq!(convert("geijutsu", Profile::Kyu), "藝術");
+    assert_eq!(convert("geijutsu", Profile::Maruya), "藝術");
+}
+
+#[test]
+fn verb_forms_come_from_rules_and_words() {
+    assert_eq!(convert("iou", Profile::Kyu), "言はう");
+    assert!(candidates("iu", Profile::Kyu).contains(&"言う→言ふ".to_string()));
+
+    let data = data();
+    let mut analysis = analyze(&data.lexicon, "いった", &data.connection, &NoPreference).unwrap();
+    let position = analysis.candidates[0]
+        .iter()
+        .position(|index| data.lexicon.entry(*index).modern == "言っ")
+        .expect("言っ");
+    analysis.choose(0, position);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "言つた");
+}
+
+#[test]
+fn homophones_keep_their_own_spelling() {
+    assert_eq!(convert("iru", Profile::Kyu), "ゐる");
+    let found = candidates("iru", Profile::Kyu);
+    assert!(found.contains(&"要る→要る".to_string()));
+    assert!(found.contains(&"入る→入る".to_string()));
+}
+
+#[test]
+fn past_form_needs_no_context() {
+    assert_eq!(
+        convert("heyanihakaregaita", Profile::Kyu),
+        "部屋には彼がゐた"
+    );
+}
+
+#[test]
+fn word_exception_beats_char_table() {
+    assert_eq!(convert("hanabira", Profile::Kyu), "花瓣");
+    assert_eq!(convert("hanabira", Profile::Maruya), "花弁");
+    assert_eq!(convert("bengo", Profile::Kyu), "辯護");
+    assert_eq!(convert("bengo", Profile::Maruya), "弁護");
+}
+
+#[test]
+fn sentence_needs_the_connection_matrix() {
+    assert_eq!(
+        convert("kyouhatoukyoudekaigigaaru", Profile::Kyu),
+        "けふは東京で會議がある"
+    );
+}
+
+#[test]
+fn romaji_accepts_common_variants() {
+    assert_eq!(romaji::to_kana("tasikani"), "たしかに");
+    assert_eq!(romaji::to_kana("sya"), "しゃ");
+    assert_eq!(romaji::to_kana("tu"), "つ");
+    assert_eq!(romaji::to_kana("xtu"), "っ");
+    assert_eq!(romaji::to_kana("n'"), "ん");
+    assert_eq!(romaji::to_kana("vu"), "ゔ");
+    assert_eq!(romaji::to_kana("kitte"), "きって");
+}
+
+#[test]
+fn vocabulary_changes_kana_words() {
+    assert_eq!(convert("souiukoto", Profile::Kyu), "さういふこと");
+    assert_eq!(convert("souiukoto", Profile::Maruya), "さういふこと");
+}
+
+#[test]
+fn modern_profile_passes_through() {
+    assert_eq!(
+        convert("souiubenkaihairanai", Profile::Gendai),
+        "そういう弁解は要らない"
+    );
+}
+
+#[test]
+fn learning_flips_the_ambiguous_word() {
+    let data = data();
+    let reading = "きのうはあめだった";
+    let path = best_path(&data.lexicon, reading, &data.connection, &NoPreference).unwrap();
+    let before: String = path
+        .iter()
+        .map(|segment| data.lexicon.surface(segment.entry, Profile::Kyu))
+        .collect();
+    assert!(before.starts_with("機能"), "{before}");
+
+    let mut learning = Learning::in_memory();
+    learning.record("きのう", "昨日");
+    let path = best_path(&data.lexicon, reading, &data.connection, &learning).unwrap();
+    let after: String = path
+        .iter()
+        .map(|segment| data.lexicon.surface(segment.entry, Profile::Kyu))
+        .collect();
+    assert!(after.starts_with("昨日"), "{after}");
+}
+
+#[test]
+fn analysis_lists_candidates_per_segment() {
+    let data = data();
+    let analysis = analyze(&data.lexicon, "いる", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 1);
+    assert!(analysis.candidate_count(0) >= 3);
+    let surfaces: Vec<&str> = (0..analysis.candidate_count(0))
+        .map(|index| {
+            let entry = analysis.candidates[0][index];
+            data.lexicon.surface(entry, Profile::Kyu)
+        })
+        .collect();
+    assert!(surfaces.contains(&"ゐる"));
+    assert!(surfaces.contains(&"要る"));
+}

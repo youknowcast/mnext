@@ -1,0 +1,130 @@
+# mnext
+
+旧字旧仮名と丸谷式で書くための IME。第一の対象は Linux の Fcitx5。
+
+## ビルド
+
+```
+build/fetch.sh      # mozc の OSS 辞書と連接行列を data/mozc に取る
+python3 build/build.py   # data/forms.bin と data/connection.bin を作る
+cargo build
+```
+
+`forms.bin` は 79 MiB、`connection.bin` は 14 MiB。リポジトリには含めない。
+
+## 使い方
+
+```
+./target/debug/mnext conv souiubenkaihairanai
+./target/debug/mnext -p maruya conv souiubenkaihairanai
+./target/debug/mnext -p gendai conv souiubenkaihairanai
+./target/debug/mnext cand iru
+./target/debug/mnext --plain conv kyouhatoukyoudekaigigaaru
+```
+
+```
+$ ./target/debug/mnext conv souiubenkaihairanai
+さういふ辯解は要らない
+  そういう → さういふ  (そういう / そう言う / そういう / そう云う / そう言う / …)
+  弁解 → 辯解  (弁解 / 弁開)
+  は → は  (は / 葉 / 派 / 波 / …)
+  要らない → 要らない  (要らない / 要らない / 入らない / …)
+```
+
+`--plain` は連接コストを切る。`文節`の分割がどれだけ行列に依存しているかを見るため。
+
+```
+$ ./target/debug/mnext conv kyouhatoukyoudekaigigaaru
+けふは東京で會議がある
+$ ./target/debug/mnext --plain conv kyouhatoukyoudekaigigaaru
+きょうは東京でかい技がある
+```
+
+## Fcitx5
+
+```
+fcitx5/install.sh      # sudo を聞かれる。/usr/lib/fcitx5 に入る
+fcitx5 -d --replace    # アドオンを読み直す
+```
+
+入力メソッドの一覧に「mnext」（ラベル 旧）が出る。追加して切り替える。内部名は設定ファイル名から `mnext-im` になる。直接切り替えるときはこちら。
+
+```
+fcitx5-remote -s mnext-im
+```
+
+アドオンのライブラリは `/usr/lib/fcitx5` しか探されない。`~/.local` への導入は効かない（実測）。
+
+## 戻す
+
+入力がおかしくなったら、まず Mozc に切り替える。ファイルは触らない。
+
+```
+fcitx5-remote -s mozc
+```
+
+完全に外す。
+
+```
+fcitx5/uninstall.sh
+```
+
+入力メソッドの一覧に mnext が残っていれば `fcitx5-configtool` で消す。`~/.config/fcitx5/profile` の `Name=mnext` の項目がそれ。そのあと `fcitx5 -d --replace`。
+
+切り替えが効かないほど固まったら、アドオンを消して fcitx5 を落とす。
+
+```
+sudo rm /usr/lib/fcitx5/fcitx5-mnext.so
+fcitx5-remote -e
+fcitx5 -d
+```
+
+消えるのは `/usr` の 3 ファイルだけ。プロジェクトと辞書は残る。
+
+| キー | 動作 |
+| --- | --- |
+| 英字 | バッファに積み、仮名をプリエディットに出す |
+| Space | 変換。変換中は今の文節の候補を次へ |
+| `↑` `↓` | 候補を移動 |
+| `←` `→` / Tab / Shift+Tab | 文節を移動 |
+| `1`〜`9` | 候補を選ぶ |
+| Enter | 確定。選んだ語を学習する |
+| Backspace | 1 字消す |
+| Esc | 取り消す |
+| `,` `.` `!` `?` `:` `;` `(` `)` `[` `]` `{` `}` `~` | 未確定を確定して全角で入れる（`，．！？：；（）「」『』〜`） |
+| Ctrl+Alt+1 | 現代表記 |
+| Ctrl+Alt+2 | 丸谷式 |
+| Ctrl+Alt+3 | 旧字旧仮名 |
+
+辞書の場所は `MNNEXT_DATA` で変えられる。既定はビルド時の `data`。
+
+選んだ語は `data/learning.tsv` に記録され、次回の変換で優先される。
+
+## 検証
+
+```
+cargo test
+```
+
+受入例 10 件。ローマ字から確定文字列までを通す。
+
+## データ
+
+| ファイル | 中身 | 版管理 |
+| --- | --- | --- |
+| `data/mozc/` | mozc の OSS 辞書と連接行列 | 含めない（`build/fetch.sh`） |
+| `data/forms.bin` | ビルド後の辞書 | 含めない（`build/build.py`） |
+| `data/connection.bin` | ビルド後の連接コスト | 含めない（`build/build.py`） |
+| `data/ortho.tsv` | 読み、見出し、品詞、旧字旧仮名、丸谷式 | 含める |
+| `data/chars.tsv` | 新字体 298 組の旧字体 | 含める |
+| `data/costs.tsv` | 語単位のコスト上書き | 含める |
+| `local/vocab.tsv` | 丸谷君2000 を種にした語彙表 | 含めない |
+
+出典と条件は [data/NOTICE.md](data/NOTICE.md)。`local/` は手元だけに置く。無くても `build/build.py` と `cargo test` は通る。
+
+## 資料
+
+- 設計: [docs/design/2026-12-02-mnext-design.md](docs/design/2026-12-02-mnext-design.md)
+- 証拠: `proto/model_probe.py`。語・字・活用型の 3 段モデルと、丸谷君2000 の字面置換を同じ入力で比べる
+- 証拠: `proto/collide.py`。活用形を展開し、読みが競合する箇所だけを出す
+- 証拠: `proto/mozc_probe.py`。連接コストの有無で分割がどう変わるかを比べる
