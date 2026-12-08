@@ -127,4 +127,17 @@ mod tests {
             assert!(config.get(key).is_some(), "{key}");
         }
     }
+
+    #[test]
+    fn c_api_reads_the_saved_settings() {
+        let path = config_path("c-api");
+        let config = Config {
+            punctuation: Punctuation::Japanese,
+            profile: Profile::Maruya,
+        };
+        config.save(&path).expect("save");
+        let path = std::ffi::CString::new(path.to_str().expect("path")).expect("cstring");
+        assert_eq!(crate::capi::mnext_config_profile(path.as_ptr()), 2);
+        assert_eq!(crate::capi::mnext_config_punctuation(path.as_ptr()), 1);
+    }
 }
