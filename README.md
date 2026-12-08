@@ -131,7 +131,9 @@ fcitx5 -d
 cargo test
 ```
 
-受入例 19 件。ローマ字から確定文字列までを通す。`data/forms.bin` と `data/connection.bin` が要る。
+受入例 21 件。ローマ字から確定文字列までを通す。`data/forms.bin` と `data/connection.bin` が要る。
+
+部分確定と再変換は `tests/reconvert.rs` の 4 件で見る。
 
 英数モードの素通りは `src/eisu.rs` の単体テストで見る。データが無くても通る。
 
