@@ -5,6 +5,7 @@
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/text.h>
+#include <fcitx/userinterface.h>
 
 #include <cstdlib>
 #include <memory>
@@ -88,6 +89,12 @@ public:
                               states.test(fcitx::KeyState::Alt) ||
                               states.test(fcitx::KeyState::Super);
 
+        if (key.sym() == FcitxKey_Eisu_toggle) {
+            toggleEisu(ic);
+            event.filterAndAccept();
+            return;
+        }
+
         if (modified) {
             if (states.test(fcitx::KeyState::Ctrl) && states.test(fcitx::KeyState::Alt)) {
                 if (key.sym() == '1') {
@@ -99,7 +106,19 @@ public:
                 } else if (key.sym() == '3') {
                     setProfile(kKyu, ic);
                     event.filterAndAccept();
+                } else if (key.sym() == 'e' || key.sym() == 'E') {
+                    toggleEisu(ic);
+                    event.filterAndAccept();
                 }
+            }
+            return;
+        }
+
+        if (eisu_) {
+            const std::string text = take(mnext_eisu_character(key.sym()));
+            if (!text.empty()) {
+                ic->commitString(text);
+                event.filterAndAccept();
             }
             return;
         }
@@ -230,6 +249,12 @@ public:
         }
     }
 
+    void activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) override {
+        if (auto *ic = event.inputContext()) {
+            update(ic);
+        }
+    }
+
     void reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) override {
         buffer_.clear();
         clearAnalysis();
@@ -241,6 +266,16 @@ public:
 private:
     void setProfile(int profile, fcitx::InputContext *ic) {
         profile_ = profile;
+        update(ic);
+    }
+
+    void toggleEisu(fcitx::InputContext *ic) {
+        if (analysis_) {
+            commitAnalysis(ic);
+        } else if (!buffer_.empty()) {
+            commitText(ic);
+        }
+        eisu_ = !eisu_;
         update(ic);
     }
 
@@ -285,10 +320,12 @@ private:
             return;
         }
         auto &panel = ic->inputPanel();
+        panel.setAuxUp(fcitx::Text(eisu_ ? "英数" : ""));
         if (!analysis_) {
             panel.setClientPreedit(fcitx::Text(buffer_.empty() ? "" : kana()));
             panel.setCandidateList(nullptr);
             ic->updatePreedit();
+            ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
             return;
         }
 
@@ -328,6 +365,7 @@ private:
     MnextAnalysisHandle *analysis_ = nullptr;
     std::string buffer_;
     int profile_ = kKyu;
+    bool eisu_ = false;
 };
 
 class MnextEngineFactory : public fcitx::AddonFactory {
