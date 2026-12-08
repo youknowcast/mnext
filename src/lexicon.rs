@@ -1,4 +1,5 @@
 use crate::profile::Profile;
+use crate::words::{self, UserWord};
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
@@ -19,10 +20,12 @@ pub struct Entry<'a> {
 
 pub struct Lexicon {
     bytes: Vec<u8>,
+    entry_count: usize,
     index_count: usize,
     entry_at: usize,
     index_at: usize,
     string_at: usize,
+    user: Vec<UserWord>,
 }
 
 impl Lexicon {
@@ -37,6 +40,7 @@ impl Lexicon {
         if read_u32(&bytes, 4) != 1 {
             return Err(invalid("version が違う"));
         }
+        let entry_count = read_u32(&bytes, 8) as usize;
         let index_count = read_u32(&bytes, 12) as usize;
         let entry_at = read_u32(&bytes, 16) as usize;
         let index_at = read_u32(&bytes, 20) as usize;
@@ -45,12 +49,15 @@ impl Lexicon {
             return Err(invalid("文字列の位置が範囲外"));
         }
         std::str::from_utf8(&bytes[string_at..]).map_err(|_| invalid("文字列が UTF-8 でない"))?;
+        let user = words::load(&path.with_file_name("words.tsv"));
         Ok(Lexicon {
             bytes,
+            entry_count,
             index_count,
             entry_at,
             index_at,
             string_at,
+            user,
         })
     }
 
@@ -105,9 +112,15 @@ impl Lexicon {
         let mut end = begin + 1;
         while end <= reading.len() {
             if reading.is_char_boundary(end) {
-                if let Some((first, count)) = self.find(&reading[begin..end]) {
+                let span = &reading[begin..end];
+                if let Some((first, count)) = self.find(span) {
                     for index in first..first + count {
                         found.push((end, index));
+                    }
+                }
+                for (position, word) in self.user.iter().enumerate() {
+                    if word.reading.as_str() == span {
+                        found.push((end, self.entry_count + position));
                     }
                 }
             }
@@ -128,6 +141,17 @@ impl Lexicon {
     }
 
     pub fn entry(&self, index: usize) -> Entry<'_> {
+        if index >= self.entry_count {
+            let word = &self.user[index - self.entry_count];
+            return Entry {
+                modern: &word.modern,
+                kyu: form(&word.kyu, &word.modern),
+                maruya: form(&word.maruya, &word.modern),
+                lid: words::LID,
+                rid: words::RID,
+                cost: words::COST,
+            };
+        }
         let at = self.entry_at + index * ENTRY_SIZE;
         Entry {
             modern: self.text(self.u32(at), self.u16(at + 4)),
@@ -146,6 +170,14 @@ impl Lexicon {
             Profile::Kyu => entry.kyu.unwrap_or(entry.modern),
             Profile::Maruya => entry.maruya.unwrap_or(entry.modern),
         }
+    }
+}
+
+fn form<'a>(value: &'a str, modern: &str) -> Option<&'a str> {
+    if value == modern {
+        None
+    } else {
+        Some(value)
     }
 }
 

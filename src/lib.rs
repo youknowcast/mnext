@@ -5,6 +5,8 @@ pub mod convert;
 pub mod eisu;
 pub mod learning;
 pub mod lexicon;
+pub mod orthography;
 pub mod profile;
 pub mod romaji;
 pub mod unknown;
+pub mod words;
