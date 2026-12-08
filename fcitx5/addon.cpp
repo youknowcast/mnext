@@ -4,6 +4,7 @@
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputpanel.h>
+#include <fcitx/surroundingtext.h>
 #include <fcitx/text.h>
 #include <fcitx/userinterface.h>
 
@@ -61,6 +62,38 @@ std::string take(char *value) {
     return result;
 }
 
+size_t utf8Length(const std::string &value) {
+    size_t count = 0;
+    for (unsigned char byte : value) {
+        if ((byte & 0xC0) != 0x80) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::string utf8Prefix(const std::string &value, size_t characters) {
+    size_t bytes = 0;
+    size_t count = 0;
+    while (bytes < value.size() && count < characters) {
+        const unsigned char byte = static_cast<unsigned char>(value[bytes]);
+        size_t width = 1;
+        if ((byte & 0xE0) == 0xC0) {
+            width = 2;
+        } else if ((byte & 0xF0) == 0xE0) {
+            width = 3;
+        } else if ((byte & 0xF8) == 0xF0) {
+            width = 4;
+        }
+        if (bytes + width > value.size()) {
+            width = value.size() - bytes;
+        }
+        bytes += width;
+        ++count;
+    }
+    return value.substr(0, bytes);
+}
+
 class MnextEngine : public fcitx::InputMethodEngineV2 {
 public:
     MnextEngine() {
@@ -109,6 +142,24 @@ public:
                 } else if (key.sym() == 'e' || key.sym() == 'E') {
                     toggleEisu(ic);
                     event.filterAndAccept();
+                }
+                return;
+            }
+            if (states.test(fcitx::KeyState::Ctrl) &&
+                !states.test(fcitx::KeyState::Alt) &&
+                !states.test(fcitx::KeyState::Super)) {
+                if (key.sym() == FcitxKey_Return) {
+                    if (analysis_) {
+                        partialCommit(ic);
+                        event.filterAndAccept();
+                    }
+                    return;
+                }
+                if (key.sym() == FcitxKey_BackSpace) {
+                    if (reconverting_ || tryReconvert(ic)) {
+                        event.filterAndAccept();
+                    }
+                    return;
                 }
             }
             return;
@@ -209,6 +260,12 @@ public:
         }
 
         if (key.sym() == FcitxKey_BackSpace) {
+            if (reconverting_) {
+                restoreReconversion(ic);
+                update(ic);
+                event.filterAndAccept();
+                return;
+            }
             if (!analysis_ && buffer_.empty()) {
                 return;
             }
@@ -222,6 +279,12 @@ public:
         }
 
         if (key.sym() == FcitxKey_Escape) {
+            if (reconverting_) {
+                restoreReconversion(ic);
+                update(ic);
+                event.filterAndAccept();
+                return;
+            }
             if (!analysis_ && buffer_.empty()) {
                 return;
             }
@@ -261,9 +324,13 @@ public:
     }
 
     void reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) override {
+        auto *ic = event.inputContext();
+        if (reconverting_) {
+            restoreReconversion(ic);
+        }
         buffer_.clear();
         clearAnalysis();
-        if (auto *ic = event.inputContext()) {
+        if (ic) {
             update(ic);
         }
     }
@@ -288,6 +355,8 @@ private:
         const std::string text = buffer_.empty() ? "" : kana();
         buffer_.clear();
         if (!text.empty()) {
+            lastReading_ = text;
+            lastSurface_ = text;
             ic->commitString(text);
         }
         update(ic);
@@ -297,16 +366,101 @@ private:
         if (!analysis_) {
             return;
         }
+        const int segments = mnext_segment_count(analysis_);
+        if (segments > 0) {
+            remember(segments - 1);
+        }
         const std::string text = take(mnext_text(engine_, analysis_, profile_));
         mnext_learn(engine_, analysis_);
         clearAnalysis();
         buffer_.clear();
+        reconverting_ = false;
         ic->inputPanel().setClientPreedit(fcitx::Text());
         ic->inputPanel().setCandidateList(nullptr);
         if (!text.empty()) {
             ic->commitString(text);
         }
         ic->updatePreedit();
+    }
+
+    void partialCommit(fcitx::InputContext *ic) {
+        if (!analysis_) {
+            return;
+        }
+        const int current = mnext_current(analysis_);
+        const std::string prefix =
+            take(mnext_text_through(engine_, analysis_, profile_));
+        remember(current);
+        const std::string remaining = take(mnext_remaining_reading(analysis_));
+        mnext_learn_through(engine_, analysis_, current);
+        clearAnalysis();
+        buffer_.clear();
+        reconverting_ = false;
+        if (!prefix.empty()) {
+            ic->commitString(prefix);
+        }
+        if (!remaining.empty()) {
+            analysis_ = mnext_analyze_reading(engine_, remaining.c_str());
+            if (!analysis_) {
+                buffer_ = remaining;
+            }
+        }
+        update(ic);
+    }
+
+    bool tryReconvert(fcitx::InputContext *ic) {
+        if (analysis_ || !buffer_.empty() || reconverting_) {
+            return false;
+        }
+        if (lastReading_.empty() || lastSurface_.empty()) {
+            return false;
+        }
+        const fcitx::SurroundingText &surrounding = ic->surroundingText();
+        if (!surrounding.isValid()) {
+            return false;
+        }
+        const std::string &text = surrounding.text();
+        const unsigned int cursor = surrounding.cursor();
+        if (cursor == 0 || cursor != surrounding.anchor() ||
+            cursor > utf8Length(text)) {
+            return false;
+        }
+        const std::string before = utf8Prefix(text, cursor);
+        if (before.size() < lastSurface_.size() ||
+            before.compare(before.size() - lastSurface_.size(), lastSurface_.size(),
+                           lastSurface_) != 0) {
+            return false;
+        }
+        analysis_ = mnext_analyze_reading(engine_, lastReading_.c_str());
+        if (!analysis_) {
+            return false;
+        }
+        reconverting_ = true;
+        const int length = static_cast<int>(utf8Length(lastSurface_));
+        ic->deleteSurroundingText(-length, static_cast<unsigned int>(length));
+        update(ic);
+        return true;
+    }
+
+    void restoreReconversion(fcitx::InputContext *ic) {
+        if (!reconverting_) {
+            return;
+        }
+        reconverting_ = false;
+        const std::string text = lastSurface_;
+        clearAnalysis();
+        buffer_.clear();
+        if (ic && !text.empty()) {
+            ic->commitString(text);
+        }
+    }
+
+    void remember(int segment) {
+        if (!analysis_ || segment < 0) {
+            return;
+        }
+        lastReading_ = take(mnext_segment_reading(analysis_, segment));
+        lastSurface_ = take(mnext_surface(engine_, analysis_, segment, profile_));
     }
 
     std::string kana() {
@@ -369,6 +523,9 @@ private:
     MnextEngineHandle *engine_ = nullptr;
     MnextAnalysisHandle *analysis_ = nullptr;
     std::string buffer_;
+    std::string lastReading_;
+    std::string lastSurface_;
+    bool reconverting_ = false;
     int profile_ = kKyu;
     bool eisu_ = false;
 };

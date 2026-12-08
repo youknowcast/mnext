@@ -96,6 +96,27 @@ impl Analysis {
         self.word(segment)?.index()
     }
 
+    pub fn segment_reading(&self, segment: usize) -> &str {
+        match self.segments.get(segment) {
+            Some(position) => &self.reading[position.begin..position.end],
+            None => "",
+        }
+    }
+
+    pub fn remaining_reading(&self) -> &str {
+        match self.segments.get(self.current) {
+            Some(position) => &self.reading[position.end..],
+            None => "",
+        }
+    }
+
+    pub fn text_through_current(&self, lexicon: &Lexicon, profile: Profile) -> String {
+        let end = self.current.saturating_add(1).min(self.segment_count());
+        (0..end)
+            .map(|segment| self.surface(lexicon, segment, profile))
+            .collect()
+    }
+
     pub fn surface(&self, lexicon: &Lexicon, segment: usize, profile: Profile) -> String {
         let candidate = self.choices.get(segment).copied().unwrap_or(0);
         if let Some(surface) = self.candidate_surface(lexicon, segment, candidate, profile) {
