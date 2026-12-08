@@ -336,6 +336,29 @@ public:
     }
 
 private:
+    class MnextCandidateWord : public fcitx::CandidateWord {
+    public:
+        MnextCandidateWord(MnextEngine *engine, int candidate, fcitx::Text text)
+            : fcitx::CandidateWord(std::move(text)), engine_(engine),
+              candidate_(candidate) {}
+
+        void select(fcitx::InputContext *ic) const override {
+            engine_->selectCandidate(ic, candidate_);
+        }
+
+    private:
+        MnextEngine *engine_;
+        int candidate_;
+    };
+
+    void selectCandidate(fcitx::InputContext *ic, int candidate) {
+        if (!analysis_) {
+            return;
+        }
+        mnext_choose(analysis_, mnext_current(analysis_), candidate);
+        update(ic);
+    }
+
     void setProfile(int profile, fcitx::InputContext *ic) {
         profile_ = profile;
         update(ic);
@@ -511,8 +534,11 @@ private:
             list->setLayoutHint(fcitx::CandidateLayoutHint::Vertical);
             list->setPageSize(9);
             for (int index = 0; index < count; index++) {
-                list->append<fcitx::DisplayOnlyCandidateWord>(fcitx::Text(
-                    take(mnext_candidate_surface(engine_, analysis_, segment, index, profile_))));
+                list->append<MnextCandidateWord>(
+                    this, index,
+                    fcitx::Text(take(mnext_candidate_surface(engine_, analysis_,
+                                                             segment, index,
+                                                             profile_))));
             }
             list->setGlobalCursorIndex(mnext_choice(analysis_, segment));
             panel.setCandidateList(std::move(list));
