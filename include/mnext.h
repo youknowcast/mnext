@@ -12,6 +12,7 @@ MnextEngineHandle *mnext_engine_new(const char *forms, const char *connection,
                                     const char *learning);
 void mnext_engine_free(MnextEngineHandle *engine);
 char *mnext_kana(const char *input);
+char *mnext_eisu_character(unsigned int key);
 char *mnext_convert(MnextEngineHandle *engine, const char *input, int profile);
 
 MnextAnalysisHandle *mnext_analyze(MnextEngineHandle *engine, const char *input);

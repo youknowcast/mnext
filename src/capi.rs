@@ -2,12 +2,13 @@
 
 use crate::analysis::{analyze, Analysis};
 use crate::connection::Connection;
+use crate::eisu;
 use crate::learning::Learning;
 use crate::lexicon::Lexicon;
 use crate::profile::Profile;
 use crate::romaji;
 use std::ffi::{CStr, CString};
-use std::os::raw::c_char;
+use std::os::raw::{c_char, c_uint};
 use std::path::Path;
 use std::ptr::null_mut;
 
@@ -78,6 +79,14 @@ pub extern "C" fn mnext_kana(input: *const c_char) -> *mut c_char {
         return null_mut();
     };
     into_c(romaji::to_kana(&input))
+}
+
+#[no_mangle]
+pub extern "C" fn mnext_eisu_character(key: c_uint) -> *mut c_char {
+    match eisu::character(key) {
+        Some(value) => into_c(value.to_string()),
+        None => null_mut(),
+    }
 }
 
 #[no_mangle]
