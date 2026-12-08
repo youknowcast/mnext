@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use mnext::analysis::analyze;
+use mnext::config::{Config, KEYS};
 use mnext::connection::Connection;
 use mnext::convert::{best_path, word_surface, NoContext, NoPreference, Scorer};
 use mnext::lexicon::Lexicon;
@@ -16,10 +17,13 @@ const USAGE: &str = "\
         mnext [--profile gendai|kyu|maruya] [--data DIR] [--plain] cand ROMAJI
         mnext [--data DIR] word add READING SURFACE
         mnext [--data DIR] word remove READING SURFACE
-        mnext [--data DIR] word list";
+        mnext [--data DIR] word list
+        mnext [--data DIR] config set KEY VALUE
+        mnext [--data DIR] config get KEY
+        mnext [--data DIR] config list";
 
 fn main() -> ExitCode {
-    let mut profile = Profile::Kyu;
+    let mut explicit_profile: Option<Profile> = None;
     let mut directory: Option<PathBuf> = None;
     let mut plain = false;
     let mut mode = "conv".to_string();
@@ -30,7 +34,7 @@ fn main() -> ExitCode {
         match argument.as_str() {
             "--profile" | "-p" => match arguments.next() {
                 Some(value) => match value.parse() {
-                    Ok(parsed) => profile = parsed,
+                    Ok(parsed) => explicit_profile = Some(parsed),
                     Err(message) => return fail(&message),
                 },
                 None => return fail("--profile の値がない"),
@@ -40,15 +44,21 @@ fn main() -> ExitCode {
                 None => return fail("--data の値がない"),
             },
             "--plain" => plain = true,
-            "conv" | "cand" | "word" => mode = argument,
+            "conv" | "cand" | "word" | "config" => mode = argument,
             other => positionals.push(other.to_string()),
         }
     }
 
     let directory = directory.unwrap_or_else(default_data);
+    let settings = Config::load(&directory.join("config.tsv"));
+    let profile = explicit_profile.unwrap_or(settings.profile);
 
     if mode == "word" {
         return run_word(&positionals, &directory);
+    }
+
+    if mode == "config" {
+        return run_config(&positionals, &directory);
     }
 
     let Some(input) = positionals.first().cloned() else {
@@ -133,6 +143,50 @@ fn run_word(arguments: &[String], directory: &Path) -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => fail("word の操作は add、remove、list のいずれか"),
+    }
+}
+
+fn run_config(arguments: &[String], directory: &Path) -> ExitCode {
+    let path = directory.join("config.tsv");
+    let action = arguments.first().map(String::as_str);
+    match action {
+        Some("set") => {
+            let (Some(key), Some(value)) = (arguments.get(1), arguments.get(2)) else {
+                return fail("config set のキーと値がない");
+            };
+            let mut config = Config::load(&path);
+            if let Err(message) = config.set(key, value) {
+                return fail(&message);
+            }
+            if let Err(error) = config.save(&path) {
+                return fail(&format!("config.tsv を書けない: {error}"));
+            }
+            emit(&format!("{key}: {}", config.get(key).unwrap_or_default()));
+            ExitCode::SUCCESS
+        }
+        Some("get") => {
+            let Some(key) = arguments.get(1) else {
+                return fail("config get のキーがない");
+            };
+            let config = Config::load(&path);
+            match config.get(key) {
+                Some(value) => {
+                    emit(&value);
+                    ExitCode::SUCCESS
+                }
+                None => fail(&format!("知らないキー: {key}")),
+            }
+        }
+        Some("list") => {
+            let config = Config::load(&path);
+            for key in KEYS {
+                if let Some(value) = config.get(key) {
+                    emit(&format!("{key}\t{value}"));
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        _ => fail("config の操作は set、get、list のいずれか"),
     }
 }
 

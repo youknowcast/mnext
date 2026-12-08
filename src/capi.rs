@@ -1,6 +1,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use crate::analysis::{analyze, Analysis};
+use crate::config::Config;
 use crate::connection::Connection;
 use crate::eisu;
 use crate::learning::Learning;
@@ -8,6 +9,7 @@ use crate::lexicon::Lexicon;
 use crate::predict;
 use crate::profile::Profile;
 use crate::romaji;
+use crate::symbols::{self, Punctuation};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_uint};
 use std::path::Path;
@@ -34,11 +36,7 @@ fn text(value: *const c_char) -> Option<String> {
 }
 
 fn profile_of(value: i32) -> Profile {
-    match value {
-        1 => Profile::Gendai,
-        2 => Profile::Maruya,
-        _ => Profile::Kyu,
-    }
+    Profile::from_code(value)
 }
 
 fn into_c(value: String) -> *mut c_char {
@@ -96,6 +94,33 @@ pub extern "C" fn mnext_kana(input: *const c_char) -> *mut c_char {
         return null_mut();
     };
     into_c(romaji::to_kana(&input))
+}
+
+#[no_mangle]
+pub extern "C" fn mnext_full_width(input: *const c_char, punctuation: i32) -> *mut c_char {
+    let Some(input) = text(input) else {
+        return null_mut();
+    };
+    into_c(symbols::full_width_text(
+        &input,
+        Punctuation::from_code(punctuation),
+    ))
+}
+
+#[no_mangle]
+pub extern "C" fn mnext_config_profile(path: *const c_char) -> i32 {
+    let Some(path) = text(path) else {
+        return Profile::Kyu.code();
+    };
+    Config::load(Path::new(&path)).profile.code()
+}
+
+#[no_mangle]
+pub extern "C" fn mnext_config_punctuation(path: *const c_char) -> i32 {
+    let Some(path) = text(path) else {
+        return Punctuation::CommaPeriod.code();
+    };
+    Config::load(Path::new(&path)).punctuation.code()
 }
 
 #[no_mangle]
