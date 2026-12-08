@@ -124,6 +124,32 @@ pub extern "C" fn mnext_config_punctuation(path: *const c_char) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn mnext_config_spacing(path: *const c_char) -> i32 {
+    let Some(path) = text(path) else {
+        return 1;
+    };
+    if Config::load(Path::new(&path)).spacing {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mnext_spacing(
+    value: *const c_char,
+    before: *const c_char,
+    after: *const c_char,
+) -> *mut c_char {
+    let Some(value) = text(value) else {
+        return null_mut();
+    };
+    let before = text(before).unwrap_or_default();
+    let after = text(after).unwrap_or_default();
+    into_c(crate::spacing::commit(&value, &before, &after))
+}
+
+#[no_mangle]
 pub extern "C" fn mnext_eisu_character(key: c_uint) -> *mut c_char {
     match eisu::character(key) {
         Some(value) => into_c(value.to_string()),

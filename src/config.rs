@@ -5,12 +5,13 @@ use std::str::FromStr;
 use crate::profile::Profile;
 use crate::symbols::Punctuation;
 
-pub const KEYS: [&str; 2] = ["punctuation", "profile"];
+pub const KEYS: [&str; 3] = ["punctuation", "profile", "spacing"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     pub punctuation: Punctuation,
     pub profile: Profile,
+    pub spacing: bool,
 }
 
 impl Default for Config {
@@ -18,6 +19,7 @@ impl Default for Config {
         Config {
             punctuation: Punctuation::CommaPeriod,
             profile: Profile::Kyu,
+            spacing: true,
         }
     }
 }
@@ -61,6 +63,7 @@ impl Config {
         match key {
             "punctuation" => Some(self.punctuation.as_str().to_string()),
             "profile" => Some(self.profile.as_str().to_string()),
+            "spacing" => Some(if self.spacing { "on" } else { "off" }.to_string()),
             _ => None,
         }
     }
@@ -69,6 +72,13 @@ impl Config {
         match key {
             "punctuation" => self.punctuation = Punctuation::from_str(value)?,
             "profile" => self.profile = Profile::from_str(value)?,
+            "spacing" => {
+                self.spacing = match value {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("知らない値: {other}")),
+                }
+            }
             other => return Err(format!("知らないキー: {other}")),
         }
         Ok(())
@@ -97,6 +107,7 @@ mod tests {
         assert_eq!(config, Config::default());
         assert_eq!(config.punctuation, Punctuation::CommaPeriod);
         assert_eq!(config.profile, Profile::Kyu);
+        assert!(config.spacing);
     }
 
     #[test]
@@ -105,6 +116,7 @@ mod tests {
         let config = Config {
             punctuation: Punctuation::Japanese,
             profile: Profile::Gendai,
+            spacing: false,
         };
         config.save(&path).expect("save");
         assert_eq!(Config::load(&path), config);
@@ -115,9 +127,14 @@ mod tests {
         let mut config = Config::default();
         assert!(config.set("punctuation", "japanese").is_ok());
         assert!(config.set("profile", "gendai").is_ok());
+        assert!(config.set("spacing", "off").is_ok());
+        assert!(!config.spacing);
+        assert!(config.set("spacing", "on").is_ok());
+        assert!(config.spacing);
         assert!(config.set("unknown", "value").is_err());
         assert!(config.set("punctuation", "unknown").is_err());
         assert!(config.set("profile", "unknown").is_err());
+        assert!(config.set("spacing", "unknown").is_err());
     }
 
     #[test]
@@ -134,10 +151,12 @@ mod tests {
         let config = Config {
             punctuation: Punctuation::Japanese,
             profile: Profile::Maruya,
+            spacing: false,
         };
         config.save(&path).expect("save");
         let path = std::ffi::CString::new(path.to_str().expect("path")).expect("cstring");
         assert_eq!(crate::capi::mnext_config_profile(path.as_ptr()), 2);
         assert_eq!(crate::capi::mnext_config_punctuation(path.as_ptr()), 1);
+        assert_eq!(crate::capi::mnext_config_spacing(path.as_ptr()), 0);
     }
 }

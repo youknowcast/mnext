@@ -25,7 +25,7 @@ fn cli_sets_gets_and_lists_config() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "punctuation\tcomma_period\nprofile\tkyu\n"
+        "punctuation\tcomma_period\nprofile\tkyu\nspacing\ton\n"
     );
 
     let output = mnext(&directory, &["config", "set", "punctuation", "japanese"]);
@@ -38,7 +38,15 @@ fn cli_sets_gets_and_lists_config() {
     assert!(output.status.success());
 
     let saved = std::fs::read_to_string(directory.join("config.tsv")).expect("config.tsv");
-    assert_eq!(saved, "punctuation\tjapanese\nprofile\tgendai\n");
+    assert_eq!(
+        saved,
+        "punctuation\tjapanese\nprofile\tgendai\nspacing\ton\n"
+    );
+
+    let output = mnext(&directory, &["config", "set", "spacing", "off"]);
+    assert!(output.status.success());
+    let output = mnext(&directory, &["config", "get", "spacing"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "off\n");
 
     let output = mnext(&directory, &["config", "get", "unknown"]);
     assert!(!output.status.success());
