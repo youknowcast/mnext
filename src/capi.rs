@@ -2,12 +2,13 @@
 
 use crate::analysis::{analyze, Analysis};
 use crate::connection::Connection;
+use crate::eisu;
 use crate::learning::Learning;
 use crate::lexicon::Lexicon;
 use crate::profile::Profile;
 use crate::romaji;
 use std::ffi::{CStr, CString};
-use std::os::raw::c_char;
+use std::os::raw::{c_char, c_uint};
 use std::path::Path;
 use std::ptr::null_mut;
 
@@ -39,6 +40,18 @@ fn into_c(value: String) -> *mut c_char {
     CString::new(value)
         .map(CString::into_raw)
         .unwrap_or(null_mut())
+}
+
+fn into_analysis(engine: &Engine, reading: &str) -> *mut Analysis {
+    match analyze(
+        &engine.lexicon,
+        reading,
+        &engine.connection,
+        &engine.learning,
+    ) {
+        Some(analysis) => Box::into_raw(Box::new(analysis)),
+        None => null_mut(),
+    }
 }
 
 #[no_mangle]
@@ -81,6 +94,14 @@ pub extern "C" fn mnext_kana(input: *const c_char) -> *mut c_char {
 }
 
 #[no_mangle]
+pub extern "C" fn mnext_eisu_character(key: c_uint) -> *mut c_char {
+    match eisu::character(key) {
+        Some(value) => into_c(value.to_string()),
+        None => null_mut(),
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mnext_convert(
     engine: *mut Engine,
     input: *const c_char,
@@ -115,15 +136,21 @@ pub unsafe extern "C" fn mnext_analyze(engine: *mut Engine, input: *const c_char
     };
     let engine = &*engine;
     let reading = romaji::to_kana(&input);
-    match analyze(
-        &engine.lexicon,
-        &reading,
-        &engine.connection,
-        &engine.learning,
-    ) {
-        Some(analysis) => Box::into_raw(Box::new(analysis)),
-        None => null_mut(),
+    into_analysis(engine, &reading)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_analyze_reading(
+    engine: *mut Engine,
+    reading: *const c_char,
+) -> *mut Analysis {
+    if engine.is_null() {
+        return null_mut();
     }
+    let Some(reading) = text(reading) else {
+        return null_mut();
+    };
+    into_analysis(&*engine, &reading)
 }
 
 #[no_mangle]
@@ -191,6 +218,21 @@ pub unsafe extern "C" fn mnext_shift(analysis: *mut Analysis, delta: i32) {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mnext_resize(engine: *mut Engine, analysis: *mut Analysis, delta: i32) {
+    if engine.is_null() || analysis.is_null() {
+        return;
+    }
+    let engine = &*engine;
+    let analysis = &mut *analysis;
+    analysis.resize(
+        &engine.lexicon,
+        &engine.connection,
+        &engine.learning,
+        delta as isize,
+    );
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mnext_surface(
     engine: *const Engine,
     analysis: *const Analysis,
@@ -202,11 +244,40 @@ pub unsafe extern "C" fn mnext_surface(
     }
     let engine = &*engine;
     let analysis = &*analysis;
-    into_c(
-        analysis
-            .surface(&engine.lexicon, segment as usize, profile_of(profile))
-            .to_string(),
-    )
+    into_c(analysis.surface(&engine.lexicon, segment as usize, profile_of(profile)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_segment_reading(
+    analysis: *const Analysis,
+    segment: i32,
+) -> *mut c_char {
+    if analysis.is_null() || segment < 0 {
+        return null_mut();
+    }
+    into_c((*analysis).segment_reading(segment as usize).to_string())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_remaining_reading(analysis: *const Analysis) -> *mut c_char {
+    if analysis.is_null() {
+        return null_mut();
+    }
+    into_c((*analysis).remaining_reading().to_string())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_text_through(
+    engine: *const Engine,
+    analysis: *const Analysis,
+    profile: i32,
+) -> *mut c_char {
+    if engine.is_null() || analysis.is_null() {
+        return null_mut();
+    }
+    let engine = &*engine;
+    let analysis = &*analysis;
+    into_c(analysis.text_through_current(&engine.lexicon, profile_of(profile)))
 }
 
 #[no_mangle]
@@ -222,18 +293,15 @@ pub unsafe extern "C" fn mnext_candidate_surface(
     }
     let engine = &*engine;
     let analysis = &*analysis;
-    let Some(list) = analysis.candidates.get(segment as usize) else {
+    let Some(surface) = analysis.candidate_surface(
+        &engine.lexicon,
+        segment as usize,
+        candidate as usize,
+        profile_of(profile),
+    ) else {
         return null_mut();
     };
-    let Some(entry) = list.get(candidate as usize) else {
-        return null_mut();
-    };
-    into_c(
-        engine
-            .lexicon
-            .surface(*entry, profile_of(profile))
-            .to_string(),
-    )
+    into_c(surface)
 }
 
 #[no_mangle]
@@ -250,15 +318,9 @@ pub unsafe extern "C" fn mnext_text(
     into_c(analysis.text(&engine.lexicon, profile_of(profile)))
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn mnext_learn(engine: *mut Engine, analysis: *const Analysis) {
-    if engine.is_null() || analysis.is_null() {
-        return;
-    }
-    let engine = &mut *engine;
-    let analysis = &*analysis;
+fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
     let mut pairs = Vec::new();
-    for position in 0..analysis.segment_count() {
+    for position in 0..analysis.segment_count().min(last.saturating_add(1)) {
         let Some(entry) = analysis.entry(position) else {
             continue;
         };
@@ -271,6 +333,30 @@ pub unsafe extern "C" fn mnext_learn(engine: *mut Engine, analysis: *const Analy
     for (reading, modern) in pairs {
         engine.learning.record(&reading, &modern);
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_learn(engine: *mut Engine, analysis: *const Analysis) {
+    if engine.is_null() || analysis.is_null() {
+        return;
+    }
+    let analysis = &*analysis;
+    if analysis.segment_count() == 0 {
+        return;
+    }
+    learn_through(&mut *engine, analysis, analysis.segment_count() - 1);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_learn_through(
+    engine: *mut Engine,
+    analysis: *const Analysis,
+    segment: i32,
+) {
+    if engine.is_null() || analysis.is_null() || segment < 0 {
+        return;
+    }
+    learn_through(&mut *engine, &*analysis, segment as usize);
 }
 
 #[no_mangle]
