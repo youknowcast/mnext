@@ -20,8 +20,8 @@ constexpr int kKyu = 0;
 constexpr int kGendai = 1;
 constexpr int kMaruya = 2;
 
-const char *fullWidth(fcitx::KeySym sym) {
-    switch (sym) {
+const char *fullWidth(char character) {
+    switch (character) {
     case ',':
         return "，";
     case '.':
@@ -51,6 +51,18 @@ const char *fullWidth(fcitx::KeySym sym) {
     default:
         return nullptr;
     }
+}
+
+std::string fullWidthText(const std::string &value) {
+    std::string result;
+    for (char character : value) {
+        if (const char *full = fullWidth(character)) {
+            result += full;
+        } else {
+            result.push_back(character);
+        }
+    }
+    return result;
 }
 
 std::string take(char *value) {
@@ -295,18 +307,6 @@ public:
             return;
         }
 
-        if (const char *full = fullWidth(key.sym())) {
-            if (analysis_) {
-                commitAnalysis(ic);
-            } else {
-                commitText(ic);
-            }
-            ic->commitString(full);
-            update(ic);
-            event.filterAndAccept();
-            return;
-        }
-
         if (key.sym() >= '!' && key.sym() <= '~') {
             if (analysis_) {
                 commitAnalysis(ic);
@@ -352,7 +352,7 @@ private:
     }
 
     void commitText(fcitx::InputContext *ic) {
-        const std::string text = buffer_.empty() ? "" : kana();
+        const std::string text = buffer_.empty() ? "" : fullWidthText(kana());
         buffer_.clear();
         if (!text.empty()) {
             lastReading_ = text;

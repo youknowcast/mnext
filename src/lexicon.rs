@@ -1,4 +1,5 @@
 use crate::profile::Profile;
+use crate::symbols;
 use crate::words::{self, UserWord};
 use std::cmp::Ordering;
 use std::fs;
@@ -113,14 +114,16 @@ impl Lexicon {
         while end <= reading.len() {
             if reading.is_char_boundary(end) {
                 let span = &reading[begin..end];
-                if let Some((first, count)) = self.find(span) {
-                    for index in first..first + count {
-                        found.push((end, index));
+                if !symbols::is_literal(span) {
+                    if let Some((first, count)) = self.find(span) {
+                        for index in first..first + count {
+                            found.push((end, index));
+                        }
                     }
-                }
-                for (position, word) in self.user.iter().enumerate() {
-                    if word.reading.as_str() == span {
-                        found.push((end, self.entry_count + position));
+                    for (position, word) in self.user.iter().enumerate() {
+                        if word.reading.as_str() == span {
+                            found.push((end, self.entry_count + position));
+                        }
                     }
                 }
             }

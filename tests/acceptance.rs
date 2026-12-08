@@ -312,6 +312,58 @@ fn boundary_resize_updates_split_and_surface() {
 }
 
 #[test]
+fn digits_offer_half_full_and_kanji_candidates() {
+    let data = data();
+    let analysis = analyze(&data.lexicon, "123", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 1);
+    let surfaces: Vec<String> = (0..analysis.candidate_count(0))
+        .filter_map(|index| analysis.candidate_surface(&data.lexicon, 0, index, Profile::Kyu))
+        .collect();
+    assert_eq!(&surfaces[..4], ["123", "１２３", "一二三", "百二十三"]);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "123");
+}
+
+#[test]
+fn symbol_keys_offer_full_width_first() {
+    let data = data();
+    let analysis = analyze(&data.lexicon, ",", &data.connection, &NoPreference).unwrap();
+    let surfaces: Vec<String> = (0..analysis.candidate_count(0))
+        .filter_map(|index| analysis.candidate_surface(&data.lexicon, 0, index, Profile::Kyu))
+        .collect();
+    assert_eq!(surfaces, ["，", ","]);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "，");
+}
+
+#[test]
+fn adjacent_symbol_keys_stay_separate() {
+    let data = data();
+    let analysis = analyze(&data.lexicon, "!?", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 2);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "！？");
+}
+
+#[test]
+fn symbol_names_join_the_candidates() {
+    let data = data();
+    let analysis = analyze(&data.lexicon, "かっこ", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 1);
+    let surfaces: Vec<String> = (0..analysis.candidate_count(0))
+        .filter_map(|index| analysis.candidate_surface(&data.lexicon, 0, index, Profile::Kyu))
+        .collect();
+    assert!(surfaces.contains(&"（".to_string()), "{surfaces:?}");
+    assert!(surfaces.contains(&"）".to_string()), "{surfaces:?}");
+}
+
+#[test]
+fn learning_promotes_a_literal_choice() {
+    let data = data();
+    let mut learning = Learning::in_memory();
+    learning.record(",", ",");
+    let analysis = analyze(&data.lexicon, ",", &data.connection, &learning).unwrap();
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), ",");
+}
+
+#[test]
 fn boundary_resize_clamps_at_the_edges() {
     let data = data();
     let mut analysis = analyze(

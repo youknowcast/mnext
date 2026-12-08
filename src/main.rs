@@ -2,6 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use mnext::analysis::analyze;
 use mnext::connection::Connection;
 use mnext::convert::{best_path, word_surface, NoContext, NoPreference, Scorer};
 use mnext::lexicon::Lexicon;
@@ -74,7 +75,7 @@ fn main() -> ExitCode {
 
     let reading = romaji::to_kana(&input);
     if mode == "cand" {
-        show_candidates(&lexicon, &reading, profile)
+        show_candidates(&lexicon, &reading, profile, scorer)
     } else {
         show_conversion(&lexicon, &reading, profile, scorer)
     }
@@ -193,11 +194,29 @@ fn show_conversion(
     ExitCode::SUCCESS
 }
 
-fn show_candidates(lexicon: &Lexicon, reading: &str, profile: Profile) -> ExitCode {
+fn show_candidates(
+    lexicon: &Lexicon,
+    reading: &str,
+    profile: Profile,
+    scorer: &dyn Scorer,
+) -> ExitCode {
     let candidates = lexicon.candidates(reading, 0, reading.len());
     if candidates.is_empty() {
-        eprintln!("候補がない: {reading}");
-        return ExitCode::FAILURE;
+        let Some(analysis) = analyze(lexicon, reading, scorer, &NoPreference) else {
+            eprintln!("候補がない: {reading}");
+            return ExitCode::FAILURE;
+        };
+        emit(reading);
+        for segment in 0..analysis.segment_count() {
+            for candidate in 0..analysis.candidate_count(segment) {
+                if let Some(surface) =
+                    analysis.candidate_surface(lexicon, segment, candidate, profile)
+                {
+                    emit(&format!("  {surface}"));
+                }
+            }
+        }
+        return ExitCode::SUCCESS;
     }
 
     emit(reading);

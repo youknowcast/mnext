@@ -321,13 +321,13 @@ pub unsafe extern "C" fn mnext_text(
 fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
     let mut pairs = Vec::new();
     for position in 0..analysis.segment_count().min(last.saturating_add(1)) {
-        let Some(entry) = analysis.entry(position) else {
+        let Some(modern) = analysis.candidate_modern(&engine.lexicon, position) else {
             continue;
         };
         let segment = &analysis.segments[position];
         pairs.push((
             analysis.reading[segment.begin..segment.end].to_string(),
-            engine.lexicon.entry(entry).modern.to_string(),
+            modern,
         ));
     }
     for (reading, modern) in pairs {
