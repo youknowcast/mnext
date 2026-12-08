@@ -202,11 +202,7 @@ pub unsafe extern "C" fn mnext_surface(
     }
     let engine = &*engine;
     let analysis = &*analysis;
-    into_c(
-        analysis
-            .surface(&engine.lexicon, segment as usize, profile_of(profile))
-            .to_string(),
-    )
+    into_c(analysis.surface(&engine.lexicon, segment as usize, profile_of(profile)))
 }
 
 #[no_mangle]
@@ -222,18 +218,15 @@ pub unsafe extern "C" fn mnext_candidate_surface(
     }
     let engine = &*engine;
     let analysis = &*analysis;
-    let Some(list) = analysis.candidates.get(segment as usize) else {
+    let Some(surface) = analysis.candidate_surface(
+        &engine.lexicon,
+        segment as usize,
+        candidate as usize,
+        profile_of(profile),
+    ) else {
         return null_mut();
     };
-    let Some(entry) = list.get(candidate as usize) else {
-        return null_mut();
-    };
-    into_c(
-        engine
-            .lexicon
-            .surface(*entry, profile_of(profile))
-            .to_string(),
-    )
+    into_c(surface)
 }
 
 #[no_mangle]

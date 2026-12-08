@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use mnext::analysis::analyze;
 use mnext::connection::Connection;
-use mnext::convert::{best_path, NoPreference};
+use mnext::convert::{best_path, word_surface, NoPreference};
 use mnext::learning::Learning;
 use mnext::lexicon::Lexicon;
 use mnext::profile::Profile;
@@ -31,7 +31,14 @@ fn convert(input: &str, profile: Profile) -> String {
     let reading = romaji::to_kana(input);
     let path = best_path(&data.lexicon, &reading, &data.connection, &NoPreference).expect("path");
     path.iter()
-        .map(|segment| data.lexicon.surface(segment.entry, profile))
+        .map(|segment| {
+            word_surface(
+                &data.lexicon,
+                segment.word,
+                &reading[segment.begin..segment.end],
+                profile,
+            )
+        })
         .collect()
 }
 
@@ -92,7 +99,10 @@ fn verb_forms_come_from_rules_and_words() {
     let mut analysis = analyze(&data.lexicon, "いった", &data.connection, &NoPreference).unwrap();
     let position = analysis.candidates[0]
         .iter()
-        .position(|index| data.lexicon.entry(*index).modern == "言っ")
+        .position(|word| {
+            word.index()
+                .is_some_and(|index| data.lexicon.entry(index).modern == "言っ")
+        })
         .expect("言っ");
     analysis.choose(0, position);
     assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "言つた");
@@ -162,7 +172,14 @@ fn learning_flips_the_ambiguous_word() {
     let path = best_path(&data.lexicon, reading, &data.connection, &NoPreference).unwrap();
     let before: String = path
         .iter()
-        .map(|segment| data.lexicon.surface(segment.entry, Profile::Kyu))
+        .map(|segment| {
+            word_surface(
+                &data.lexicon,
+                segment.word,
+                &reading[segment.begin..segment.end],
+                Profile::Kyu,
+            )
+        })
         .collect();
     assert!(before.starts_with("機能"), "{before}");
 
@@ -171,7 +188,14 @@ fn learning_flips_the_ambiguous_word() {
     let path = best_path(&data.lexicon, reading, &data.connection, &learning).unwrap();
     let after: String = path
         .iter()
-        .map(|segment| data.lexicon.surface(segment.entry, Profile::Kyu))
+        .map(|segment| {
+            word_surface(
+                &data.lexicon,
+                segment.word,
+                &reading[segment.begin..segment.end],
+                Profile::Kyu,
+            )
+        })
         .collect();
     assert!(after.starts_with("昨日"), "{after}");
 }
@@ -182,12 +206,54 @@ fn analysis_lists_candidates_per_segment() {
     let analysis = analyze(&data.lexicon, "いる", &data.connection, &NoPreference).unwrap();
     assert_eq!(analysis.segment_count(), 1);
     assert!(analysis.candidate_count(0) >= 3);
-    let surfaces: Vec<&str> = (0..analysis.candidate_count(0))
+    let surfaces: Vec<String> = (0..analysis.candidate_count(0))
         .map(|index| {
-            let entry = analysis.candidates[0][index];
-            data.lexicon.surface(entry, Profile::Kyu)
+            analysis
+                .candidate_surface(&data.lexicon, 0, index, Profile::Kyu)
+                .expect("surface")
         })
         .collect();
-    assert!(surfaces.contains(&"ゐる"));
-    assert!(surfaces.contains(&"要る"));
+    assert!(surfaces.iter().any(|surface| surface == "ゐる"));
+    assert!(surfaces.iter().any(|surface| surface == "要る"));
+}
+
+#[test]
+fn unknown_kana_becomes_katakana() {
+    assert_eq!(convert("vuvu", Profile::Kyu), "ヴヴ");
+}
+
+#[test]
+fn unknown_ascii_passes_through() {
+    assert_eq!(convert("zzz", Profile::Gendai), "っっz");
+    assert_eq!(convert("zzz", Profile::Kyu), "つつz");
+}
+
+#[test]
+fn known_path_wins_over_unknown() {
+    assert_eq!(convert("zuzuzu", Profile::Kyu), "ずずず");
+}
+
+#[test]
+fn unknown_word_joins_known_words() {
+    let text = convert("vuvukyou", Profile::Kyu);
+    assert!(text.starts_with("ヴヴ"), "{text}");
+    assert!(text.chars().count() > 2, "{text}");
+}
+
+#[test]
+fn unknown_segment_has_its_own_candidates() {
+    let data = data();
+    let analysis = analyze(&data.lexicon, "ゔゔきょう", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 2);
+    assert_eq!(analysis.candidate_count(0), 1);
+    assert_eq!(
+        analysis
+            .candidate_surface(&data.lexicon, 0, 0, Profile::Kyu)
+            .unwrap(),
+        "ヴヴ"
+    );
+    assert!(analysis.candidate_count(1) > 1);
+    assert!(analysis
+        .text(&data.lexicon, Profile::Kyu)
+        .starts_with("ヴヴ"));
 }

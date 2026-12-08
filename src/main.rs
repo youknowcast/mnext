@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use mnext::connection::Connection;
-use mnext::convert::{best_path, NoContext, NoPreference, Scorer};
+use mnext::convert::{best_path, word_surface, NoContext, NoPreference, Scorer};
 use mnext::lexicon::Lexicon;
 use mnext::profile::Profile;
 use mnext::romaji;
@@ -83,26 +83,39 @@ fn show_conversion(
 
     let text: String = path
         .iter()
-        .map(|segment| lexicon.surface(segment.entry, profile))
+        .map(|segment| {
+            word_surface(
+                lexicon,
+                segment.word,
+                &reading[segment.begin..segment.end],
+                profile,
+            )
+        })
         .collect();
     emit(&text);
 
     for segment in &path {
-        let modern = lexicon.entry(segment.entry).modern;
-        let chosen = lexicon.surface(segment.entry, profile);
-        let all = lexicon.candidates(reading, segment.begin, segment.end);
-        let mut candidates: Vec<&str> = all
-            .iter()
-            .take(5)
-            .map(|index| lexicon.entry(*index).modern)
-            .collect();
-        if all.len() > candidates.len() {
-            candidates.push("…");
+        let span = &reading[segment.begin..segment.end];
+        let chosen = word_surface(lexicon, segment.word, span, profile);
+        match segment.word.index() {
+            Some(index) => {
+                let modern = lexicon.entry(index).modern;
+                let all = lexicon.candidates(reading, segment.begin, segment.end);
+                let mut candidates: Vec<&str> = all
+                    .iter()
+                    .take(5)
+                    .map(|index| lexicon.entry(*index).modern)
+                    .collect();
+                if all.len() > candidates.len() {
+                    candidates.push("…");
+                }
+                emit(&format!(
+                    "  {modern} → {chosen}  ({})",
+                    candidates.join(" / ")
+                ));
+            }
+            None => emit(&format!("  {span} → {chosen}  (辞書にない)")),
         }
-        emit(&format!(
-            "  {modern} → {chosen}  ({})",
-            candidates.join(" / ")
-        ));
     }
 
     ExitCode::SUCCESS
