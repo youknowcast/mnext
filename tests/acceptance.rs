@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use mnext::analysis::analyze;
+use mnext::analysis::{analyze, Analysis};
 use mnext::connection::Connection;
 use mnext::convert::{best_path, NoPreference};
 use mnext::learning::Learning;
@@ -190,4 +190,95 @@ fn analysis_lists_candidates_per_segment() {
         .collect();
     assert!(surfaces.contains(&"ゐる"));
     assert!(surfaces.contains(&"要る"));
+}
+
+fn resize(analysis: &mut Analysis, delta: isize) {
+    let data = data();
+    analysis.resize(&data.lexicon, &data.connection, &NoPreference, delta);
+}
+
+#[test]
+fn boundary_resize_updates_split_and_surface() {
+    let data = data();
+    let mut analysis = analyze(
+        &data.lexicon,
+        "きょうとうきょう",
+        &data.connection,
+        &NoPreference,
+    )
+    .unwrap();
+    assert_eq!(analysis.segment_count(), 2);
+    assert_eq!(
+        (analysis.segments[0].begin, analysis.segments[0].end),
+        (0, 9)
+    );
+    assert_eq!(
+        (analysis.segments[1].begin, analysis.segments[1].end),
+        (9, 24)
+    );
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "けふ東京");
+
+    analysis.choose(0, 1);
+    analysis.choose(1, 1);
+
+    resize(&mut analysis, 1);
+    assert_eq!(
+        (analysis.segments[0].begin, analysis.segments[0].end),
+        (0, 12)
+    );
+    assert_eq!(
+        (analysis.segments[1].begin, analysis.segments[1].end),
+        (12, 24)
+    );
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "京都右京");
+    assert_eq!(analysis.choices, vec![0, 0]);
+
+    resize(&mut analysis, -1);
+    assert_eq!(
+        (analysis.segments[0].begin, analysis.segments[0].end),
+        (0, 9)
+    );
+    assert_eq!(
+        (analysis.segments[1].begin, analysis.segments[1].end),
+        (9, 24)
+    );
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "けふ東京");
+}
+
+#[test]
+fn boundary_resize_clamps_at_the_edges() {
+    let data = data();
+    let mut analysis = analyze(
+        &data.lexicon,
+        "きょうとうきょう",
+        &data.connection,
+        &NoPreference,
+    )
+    .unwrap();
+    analysis.current = 1;
+    resize(&mut analysis, 1);
+    resize(&mut analysis, -1);
+    assert_eq!(
+        (analysis.segments[1].begin, analysis.segments[1].end),
+        (9, 24)
+    );
+
+    let mut analysis = analyze(&data.lexicon, "きょうは", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 2);
+    analysis.current = 0;
+    resize(&mut analysis, 1);
+    assert_eq!(
+        (analysis.segments[0].begin, analysis.segments[0].end),
+        (0, 9)
+    );
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "けふは");
+
+    let mut analysis = analyze(&data.lexicon, "たしかに", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 2);
+    analysis.current = 1;
+    resize(&mut analysis, -1);
+    assert_eq!(
+        (analysis.segments[1].begin, analysis.segments[1].end),
+        (9, 12)
+    );
 }

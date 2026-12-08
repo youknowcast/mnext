@@ -191,6 +191,21 @@ pub unsafe extern "C" fn mnext_shift(analysis: *mut Analysis, delta: i32) {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mnext_resize(engine: *mut Engine, analysis: *mut Analysis, delta: i32) {
+    if engine.is_null() || analysis.is_null() {
+        return;
+    }
+    let engine = &*engine;
+    let analysis = &mut *analysis;
+    analysis.resize(
+        &engine.lexicon,
+        &engine.connection,
+        &engine.learning,
+        delta as isize,
+    );
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mnext_surface(
     engine: *const Engine,
     analysis: *const Analysis,

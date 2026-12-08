@@ -144,7 +144,12 @@ public:
             if (!analysis_) {
                 return;
             }
-            mnext_shift(analysis_, key.sym() == FcitxKey_Right ? 1 : -1);
+            const int delta = key.sym() == FcitxKey_Right ? 1 : -1;
+            if (states.test(fcitx::KeyState::Shift)) {
+                mnext_resize(engine_, analysis_, delta);
+            } else {
+                mnext_shift(analysis_, delta);
+            }
             update(ic);
             event.filterAndAccept();
             return;

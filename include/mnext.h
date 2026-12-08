@@ -23,6 +23,8 @@ int mnext_current(const MnextAnalysisHandle *analysis);
 void mnext_choose(MnextAnalysisHandle *analysis, int segment, int candidate);
 void mnext_cycle(MnextAnalysisHandle *analysis, int segment);
 void mnext_shift(MnextAnalysisHandle *analysis, int delta);
+void mnext_resize(MnextEngineHandle *engine, MnextAnalysisHandle *analysis,
+                  int delta);
 char *mnext_surface(const MnextEngineHandle *engine,
                     const MnextAnalysisHandle *analysis, int segment, int profile);
 char *mnext_candidate_surface(const MnextEngineHandle *engine,
