@@ -30,51 +30,6 @@ std::string auxText(int profile, bool eisu) {
     return text;
 }
 
-const char *fullWidth(char character) {
-    switch (character) {
-    case ',':
-        return "，";
-    case '.':
-        return "．";
-    case '!':
-        return "！";
-    case '?':
-        return "？";
-    case ':':
-        return "：";
-    case ';':
-        return "；";
-    case '(':
-        return "（";
-    case ')':
-        return "）";
-    case '[':
-        return "「";
-    case ']':
-        return "」";
-    case '{':
-        return "『";
-    case '}':
-        return "』";
-    case '~':
-        return "〜";
-    default:
-        return nullptr;
-    }
-}
-
-std::string fullWidthText(const std::string &value) {
-    std::string result;
-    for (char character : value) {
-        if (const char *full = fullWidth(character)) {
-            result += full;
-        } else {
-            result.push_back(character);
-        }
-    }
-    return result;
-}
-
 std::string take(char *value) {
     std::string result;
     if (value) {
@@ -121,6 +76,9 @@ public:
     MnextEngine() {
         const char *configured = std::getenv("MNNEXT_DATA");
         const std::string base = configured ? configured : MNNEXT_DEFAULT_DATA;
+        const std::string config = base + "/config.tsv";
+        profile_ = mnext_config_profile(config.c_str());
+        punctuation_ = mnext_config_punctuation(config.c_str());
         engine_ = mnext_engine_new((base + "/forms.bin").c_str(),
                                    (base + "/connection.bin").c_str(),
                                    (base + "/learning.tsv").c_str());
@@ -426,7 +384,11 @@ private:
     }
 
     void commitText(fcitx::InputContext *ic) {
-        const std::string text = buffer_.empty() ? "" : fullWidthText(kana());
+        std::string text;
+        if (!buffer_.empty()) {
+            const std::string kanaText = kana();
+            text = take(mnext_full_width(kanaText.c_str(), punctuation_));
+        }
         buffer_.clear();
         if (!text.empty()) {
             lastReading_ = text;
@@ -634,6 +596,7 @@ private:
     std::string lastSurface_;
     bool reconverting_ = false;
     int profile_ = kKyu;
+    int punctuation_ = 0;
     bool eisu_ = false;
 };
 

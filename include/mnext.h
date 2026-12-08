@@ -13,6 +13,9 @@ MnextEngineHandle *mnext_engine_new(const char *forms, const char *connection,
                                     const char *learning);
 void mnext_engine_free(MnextEngineHandle *engine);
 char *mnext_kana(const char *input);
+char *mnext_full_width(const char *input, int punctuation);
+int mnext_config_profile(const char *path);
+int mnext_config_punctuation(const char *path);
 char *mnext_eisu_character(unsigned int key);
 char *mnext_convert(MnextEngineHandle *engine, const char *input, int profile);
 
