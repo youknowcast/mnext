@@ -1,8 +1,26 @@
 use crate::lexicon::Lexicon;
+use crate::profile::Profile;
+use crate::unknown;
+use std::num::NonZeroUsize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Word(Option<NonZeroUsize>);
+
+impl Word {
+    pub const UNKNOWN: Word = Word(None);
+
+    pub fn known(index: usize) -> Word {
+        Word(NonZeroUsize::new(index + 1))
+    }
+
+    pub fn index(self) -> Option<usize> {
+        self.0.map(|value| value.get() - 1)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Segment {
-    pub entry: usize,
+    pub word: Word,
     pub begin: usize,
     pub end: usize,
     pub lid: u16,
@@ -43,11 +61,29 @@ struct Node {
     cost: u32,
 }
 
+pub fn word_surface(lexicon: &Lexicon, word: Word, reading: &str, profile: Profile) -> String {
+    match word.index() {
+        Some(index) => lexicon.surface(index, profile).to_string(),
+        None => unknown::surface(reading),
+    }
+}
+
 pub fn best_path(
     lexicon: &Lexicon,
     reading: &str,
     scorer: &dyn Scorer,
     preference: &dyn Preference,
+) -> Option<Vec<Segment>> {
+    search(lexicon, reading, scorer, preference, false)
+        .or_else(|| search(lexicon, reading, scorer, preference, true))
+}
+
+fn search(
+    lexicon: &Lexicon,
+    reading: &str,
+    scorer: &dyn Scorer,
+    preference: &dyn Preference,
+    with_unknown: bool,
 ) -> Option<Vec<Segment>> {
     let mut nodes: Vec<Node> = Vec::new();
     let mut by_begin: Vec<Vec<usize>> = vec![Vec::new(); reading.len() + 1];
@@ -62,13 +98,39 @@ pub fn best_path(
             by_begin[begin].push(nodes.len());
             nodes.push(Node {
                 segment: Segment {
-                    entry,
+                    word: Word::known(entry),
                     begin,
                     end,
                     lid: value.lid,
                     rid: value.rid,
                 },
                 cost: value.cost.saturating_sub(bonus),
+            });
+        }
+    }
+
+    if with_unknown {
+        for begin in 0..reading.len() {
+            if !reading.is_char_boundary(begin) || !by_begin[begin].is_empty() {
+                continue;
+            }
+            let mut end = begin;
+            while end < reading.len() {
+                end += reading[end..].chars().next().map_or(1, char::len_utf8);
+                if end < reading.len() && !by_begin[end].is_empty() {
+                    break;
+                }
+            }
+            by_begin[begin].push(nodes.len());
+            nodes.push(Node {
+                segment: Segment {
+                    word: Word::UNKNOWN,
+                    begin,
+                    end,
+                    lid: unknown::GENERAL_NOUN_LID,
+                    rid: unknown::GENERAL_NOUN_RID,
+                },
+                cost: reading[begin..end].chars().count() as u32 * unknown::COST_PER_CHAR,
             });
         }
     }

@@ -40,6 +40,23 @@ $ ./target/debug/mnext --plain conv kyouhatoukyoudekaigigaaru
 きょうは東京でかい技がある
 ```
 
+## 辞書にない語
+
+経路が一本も引けない読みは未知語として確定する。かなはカタカナにし、ASCII と記号はそのまま通す。
+
+```
+$ ./target/debug/mnext conv vuvu
+ヴヴ
+  ゔゔ → ヴヴ  (辞書にない)
+$ ./target/debug/mnext conv zzz
+つつz
+  っ → つ  (っ / っ / っ / ッ)
+  っ → つ  (っ / っ / っ / ッ)
+  z → z  (辞書にない)
+```
+
+未知語ノードは既知語が始まらない位置にだけ足す。辞書にある語だけで経路が引けるなら足さないので、`ずずず` のような読みは今まで通り `ず` + `ず` + `ず` のまま。未知語の文節は候補が 1 つ（それ自身）で、前後の文節の候補はそのまま使える。
+
 ## Fcitx5
 
 ```
@@ -110,7 +127,7 @@ fcitx5 -d
 cargo test
 ```
 
-受入例 10 件。ローマ字から確定文字列までを通す。`data/forms.bin` と `data/connection.bin` が要る。
+受入例 19 件。ローマ字から確定文字列までを通す。`data/forms.bin` と `data/connection.bin` が要る。
 
 英数モードの素通りは `src/eisu.rs` の単体テストで見る。データが無くても通る。
 

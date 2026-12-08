@@ -7,3 +7,4 @@ pub mod learning;
 pub mod lexicon;
 pub mod profile;
 pub mod romaji;
+pub mod unknown;
