@@ -7,6 +7,7 @@ extern "C" {
 
 typedef struct MnextEngineHandle MnextEngineHandle;
 typedef struct MnextAnalysisHandle MnextAnalysisHandle;
+typedef struct MnextPredictionHandle MnextPredictionHandle;
 
 MnextEngineHandle *mnext_engine_new(const char *forms, const char *connection,
                                     const char *learning);
@@ -19,6 +20,19 @@ MnextAnalysisHandle *mnext_analyze(MnextEngineHandle *engine, const char *input)
 MnextAnalysisHandle *mnext_analyze_reading(MnextEngineHandle *engine,
                                            const char *reading);
 void mnext_analysis_free(MnextAnalysisHandle *analysis);
+
+MnextPredictionHandle *mnext_predict(MnextEngineHandle *engine,
+                                     const char *input);
+void mnext_predictions_free(MnextPredictionHandle *predictions);
+int mnext_prediction_count(const MnextPredictionHandle *predictions);
+char *mnext_prediction_reading(const MnextPredictionHandle *predictions,
+                               int index);
+char *mnext_prediction_surface(const MnextEngineHandle *engine,
+                               const MnextPredictionHandle *predictions,
+                               int index, int profile);
+char *mnext_prediction_commit(MnextEngineHandle *engine,
+                              const MnextPredictionHandle *predictions,
+                              int index, int profile);
 int mnext_segment_count(const MnextAnalysisHandle *analysis);
 int mnext_candidate_count(const MnextAnalysisHandle *analysis, int segment);
 int mnext_choice(const MnextAnalysisHandle *analysis, int segment);

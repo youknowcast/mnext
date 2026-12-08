@@ -5,6 +5,7 @@ use crate::connection::Connection;
 use crate::eisu;
 use crate::learning::Learning;
 use crate::lexicon::Lexicon;
+use crate::predict;
 use crate::profile::Profile;
 use crate::romaji;
 use std::ffi::{CStr, CString};
@@ -16,6 +17,10 @@ pub struct Engine {
     lexicon: Lexicon,
     connection: Connection,
     learning: Learning,
+}
+
+pub struct Predictions {
+    items: Vec<predict::Prediction>,
 }
 
 fn text(value: *const c_char) -> Option<String> {
@@ -151,6 +156,99 @@ pub unsafe extern "C" fn mnext_analyze_reading(
         return null_mut();
     };
     into_analysis(&*engine, &reading)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_predict(
+    engine: *mut Engine,
+    input: *const c_char,
+) -> *mut Predictions {
+    if engine.is_null() {
+        return null_mut();
+    }
+    let Some(input) = text(input) else {
+        return null_mut();
+    };
+    let engine = &*engine;
+    let reading = romaji::to_kana(&input);
+    let items = predict::predict(&engine.lexicon, &reading, &engine.learning, predict::LIMIT);
+    if items.is_empty() {
+        return null_mut();
+    }
+    Box::into_raw(Box::new(Predictions { items }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_predictions_free(predictions: *mut Predictions) {
+    if !predictions.is_null() {
+        drop(Box::from_raw(predictions));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_prediction_count(predictions: *const Predictions) -> i32 {
+    if predictions.is_null() {
+        return 0;
+    }
+    (*predictions).items.len() as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_prediction_reading(
+    predictions: *const Predictions,
+    index: i32,
+) -> *mut c_char {
+    if predictions.is_null() || index < 0 {
+        return null_mut();
+    }
+    let Some(item) = (&(*predictions).items).get(index as usize) else {
+        return null_mut();
+    };
+    into_c(item.reading.clone())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_prediction_surface(
+    engine: *const Engine,
+    predictions: *const Predictions,
+    index: i32,
+    profile: i32,
+) -> *mut c_char {
+    if engine.is_null() || predictions.is_null() || index < 0 {
+        return null_mut();
+    }
+    let Some(item) = (&(*predictions).items).get(index as usize) else {
+        return null_mut();
+    };
+    into_c(
+        (*engine)
+            .lexicon
+            .surface(item.index, profile_of(profile))
+            .to_string(),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_prediction_commit(
+    engine: *mut Engine,
+    predictions: *const Predictions,
+    index: i32,
+    profile: i32,
+) -> *mut c_char {
+    if engine.is_null() || predictions.is_null() || index < 0 {
+        return null_mut();
+    }
+    let Some(item) = (&(*predictions).items).get(index as usize) else {
+        return null_mut();
+    };
+    let engine = &mut *engine;
+    engine.learning.record(&item.reading, &item.modern);
+    into_c(
+        engine
+            .lexicon
+            .surface(item.index, profile_of(profile))
+            .to_string(),
+    )
 }
 
 #[no_mangle]

@@ -7,6 +7,7 @@ pub mod learning;
 pub mod lexicon;
 pub mod number;
 pub mod orthography;
+pub mod predict;
 pub mod profile;
 pub mod romaji;
 pub mod symbols;

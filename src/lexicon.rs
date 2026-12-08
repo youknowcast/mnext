@@ -108,6 +108,56 @@ impl Lexicon {
         None
     }
 
+    fn lower_bound(&self, prefix: &str) -> usize {
+        let mut low = 0;
+        let mut high = self.index_count;
+        while low < high {
+            let middle = (low + high) / 2;
+            let (value, _, _) = self.index(middle);
+            if value < prefix {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    }
+
+    fn prefix_range(&self, prefix: &str) -> (usize, usize) {
+        let start = self.lower_bound(prefix);
+        let mut end = start;
+        while end < self.index_count {
+            let (value, _, _) = self.index(end);
+            if !value.starts_with(prefix) {
+                break;
+            }
+            end += 1;
+        }
+        (start, end)
+    }
+
+    pub fn for_each_prefix_entry<'a>(
+        &'a self,
+        prefix: &str,
+        mut visit: impl FnMut(&'a str, usize),
+    ) {
+        if prefix.is_empty() {
+            return;
+        }
+        let (start, end) = self.prefix_range(prefix);
+        for position in start..end {
+            let (reading, first, count) = self.index(position);
+            for index in first..first + count {
+                visit(reading, index);
+            }
+        }
+        for (position, word) in self.user.iter().enumerate() {
+            if word.reading.starts_with(prefix) {
+                visit(&word.reading, self.entry_count + position);
+            }
+        }
+    }
+
     pub fn matches(&self, reading: &str, begin: usize) -> Vec<(usize, usize)> {
         let mut found = Vec::new();
         let mut end = begin + 1;
