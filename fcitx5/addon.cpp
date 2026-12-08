@@ -540,7 +540,9 @@ private:
                                                              segment, index,
                                                              profile_))));
             }
-            list->setGlobalCursorIndex(mnext_choice(analysis_, segment));
+            const int choice = mnext_choice(analysis_, segment);
+            list->setGlobalCursorIndex(choice);
+            list->setPage(choice / list->pageSize());
             panel.setCandidateList(std::move(list));
         }
         ic->updatePreedit();
