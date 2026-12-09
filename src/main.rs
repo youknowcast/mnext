@@ -1,24 +1,29 @@
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use mnext::connection::Connection;
 use mnext::convert::{best_path, word_surface, NoContext, NoPreference, Scorer};
 use mnext::lexicon::Lexicon;
+use mnext::orthography;
 use mnext::profile::Profile;
 use mnext::romaji;
+use mnext::words;
 
 const USAGE: &str = "\
 使い方: mnext [--profile gendai|kyu|maruya] [--data DIR] [--plain] conv ROMAJI
-        mnext [--profile gendai|kyu|maruya] [--data DIR] [--plain] cand ROMAJI";
+        mnext [--profile gendai|kyu|maruya] [--data DIR] [--plain] cand ROMAJI
+        mnext [--data DIR] word add READING SURFACE
+        mnext [--data DIR] word remove READING SURFACE
+        mnext [--data DIR] word list";
 
 fn main() -> ExitCode {
     let mut profile = Profile::Kyu;
     let mut directory: Option<PathBuf> = None;
     let mut plain = false;
     let mut mode = "conv".to_string();
-    let mut input: Option<String> = None;
     let mut arguments = std::env::args().skip(1);
+    let mut positionals: Vec<String> = Vec::new();
 
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -34,15 +39,20 @@ fn main() -> ExitCode {
                 None => return fail("--data の値がない"),
             },
             "--plain" => plain = true,
-            "conv" | "cand" => mode = argument,
-            other => input = Some(other.to_string()),
+            "conv" | "cand" | "word" => mode = argument,
+            other => positionals.push(other.to_string()),
         }
     }
 
-    let Some(input) = input else {
+    let directory = directory.unwrap_or_else(default_data);
+
+    if mode == "word" {
+        return run_word(&positionals, &directory);
+    }
+
+    let Some(input) = positionals.first().cloned() else {
         return fail("入力がない");
     };
-    let directory = directory.unwrap_or_else(default_data);
 
     let lexicon = match Lexicon::load(&directory.join("forms.bin")) {
         Ok(lexicon) => lexicon,
@@ -68,6 +78,68 @@ fn main() -> ExitCode {
     } else {
         show_conversion(&lexicon, &reading, profile, scorer)
     }
+}
+
+fn run_word(arguments: &[String], directory: &Path) -> ExitCode {
+    let path = directory.join("words.tsv");
+    let action = arguments.first().map(String::as_str);
+    match action {
+        Some("add") => {
+            let (Some(reading), Some(modern)) = (arguments.get(1), arguments.get(2)) else {
+                return fail("word add の読みと表記がない");
+            };
+            if !valid(reading) || !valid(modern) {
+                return fail("読みと表記にタブか改行は使えない");
+            }
+            let (kyu, maruya) = orthography::derive(directory, reading, modern);
+            let mut entries = words::load(&path);
+            words::add(&mut entries, reading, modern, &kyu, &maruya);
+            if let Err(error) = words::save(&path, &entries) {
+                return fail(&format!("words.tsv を書けない: {error}"));
+            }
+            emit(&format!("追加: {reading} → {modern}"));
+            emit(&format!("  旧字旧仮名: {kyu}"));
+            emit(&format!("  丸谷式: {maruya}"));
+            ExitCode::SUCCESS
+        }
+        Some("remove") => {
+            let (Some(reading), Some(modern)) = (arguments.get(1), arguments.get(2)) else {
+                return fail("word remove の読みと表記がない");
+            };
+            let mut entries = words::load(&path);
+            if !words::remove(&mut entries, reading, modern) {
+                eprintln!("登録がない: {reading} → {modern}");
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = words::save(&path, &entries) {
+                return fail(&format!("words.tsv を書けない: {error}"));
+            }
+            emit(&format!("削除: {reading} → {modern}"));
+            ExitCode::SUCCESS
+        }
+        Some("list") => {
+            let entries = words::load(&path);
+            if entries.is_empty() {
+                emit("登録はない");
+                return ExitCode::SUCCESS;
+            }
+            for word in entries {
+                emit(&format!(
+                    "{}\t{}\t{}\t{}",
+                    word.reading, word.modern, word.kyu, word.maruya
+                ));
+            }
+            ExitCode::SUCCESS
+        }
+        _ => fail("word の操作は add、remove、list のいずれか"),
+    }
+}
+
+fn valid(value: &str) -> bool {
+    !value.is_empty()
+        && !value
+            .chars()
+            .any(|value| value == '\t' || value == '\n' || value == '\r')
 }
 
 fn show_conversion(

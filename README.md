@@ -57,6 +57,37 @@ $ ./target/debug/mnext conv zzz
 
 未知語ノードは既知語が始まらない位置にだけ足す。辞書にある語だけで経路が引けるなら足さないので、`ずずず` のような読みは今まで通り `ず` + `ず` + `ず` のまま。未知語の文節は候補が 1 つ（それ自身）で、前後の文節の候補はそのまま使える。
 
+## 辞書にない語を登録する
+
+人名、専門語、固有名詞は `word` で登録する。ファイルを手で編集しなくてよい。
+
+```
+./target/debug/mnext word add こうたろう 幸太郎
+./target/debug/mnext conv koutarou
+./target/debug/mnext word list
+./target/debug/mnext word remove こうたろう 幸太郎
+```
+
+登録は `data/words.tsv`（`MNNEXT_DATA` を設定していればその下）に追記する。同じ読みと表記をもう一度登録すると上書きする。`MNNEXT_DATA` は変換と同じ場所を使う。
+
+```
+$ ./target/debug/mnext word add こうたろう 幸太郎
+追加: こうたろう → 幸太郎
+  旧字旧仮名: 幸太郞
+  丸谷式: 幸太郎
+$ ./target/debug/mnext conv koutarou
+幸太郞
+```
+
+登録語は辞書語より低いコストで変換に加わる。品詞は名詞一般（連接 ID 1851）。旧字旧仮名と丸谷式はビルドと同じ規則（`data/ortho.tsv` の語の表記と `data/chars.tsv` の字表、促音・拗音の大書き）で登録時に導く。規則で導けない字は現代表記のまま残す。
+
+Fcitx5 は起動時に `words.tsv` を読む。登録したあとはアドオンを読み直す。
+
+```
+fcitx5 -d --replace
+```
+
+
 ## Fcitx5
 
 ```
@@ -135,6 +166,8 @@ cargo test
 
 部分確定と再変換は `tests/reconvert.rs` の 4 件で見る。
 
+辞書にない語の登録は `tests/words.rs` の 3 件で見る。追加 → 変換 → 削除 → 変換できない、表記規則の適用、重複登録の上書き。
+
 英数モードの素通りは `src/eisu.rs` の単体テストで見る。データが無くても通る。
 
 ```
@@ -151,6 +184,7 @@ cargo test --lib
 | `data/ortho.tsv` | 読み、見出し、品詞、旧字旧仮名、丸谷式 | 含める |
 | `data/chars.tsv` | 新字体 298 組の旧字体 | 含める |
 | `data/costs.tsv` | 語単位のコスト上書き | 含める |
+| `data/words.tsv` | 登録した語（読み、表記、旧字旧仮名、丸谷式） | 含めない（`word add`） |
 | `local/vocab.tsv` | 丸谷君2000 を種にした語彙表 | 含めない |
 
 出典と条件は [data/NOTICE.md](data/NOTICE.md)。`local/` は手元だけに置く。無くても `build/build.py` と `cargo test` は通る。

@@ -7,4 +7,5 @@ data/connection.bin
 data/fixture.bin
 fcitx5/build/
 data/learning.tsv
+data/words.tsv
 local/
