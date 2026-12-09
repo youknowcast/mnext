@@ -128,6 +128,7 @@ public:
 
     ~MnextEngine() override {
         clearAnalysis();
+        clearPredictions();
         if (engine_) {
             mnext_engine_free(engine_);
         }
@@ -258,13 +259,20 @@ public:
         }
 
         if (key.sym() >= '1' && key.sym() <= '9') {
-            if (!analysis_) {
+            if (analysis_) {
+                const int segment = mnext_current(analysis_);
+                mnext_choose(analysis_, segment, key.sym() - '1');
+                update(ic);
+                event.filterAndAccept();
                 return;
             }
-            const int segment = mnext_current(analysis_);
-            mnext_choose(analysis_, segment, key.sym() - '1');
-            update(ic);
-            event.filterAndAccept();
+            if (predictions_) {
+                const int candidate = static_cast<int>(key.sym() - '1');
+                if (candidate < mnext_prediction_count(predictions_)) {
+                    selectPrediction(ic, candidate);
+                    event.filterAndAccept();
+                }
+            }
             return;
         }
 
@@ -361,11 +369,44 @@ private:
         int candidate_;
     };
 
+    class MnextPredictionWord : public fcitx::CandidateWord {
+    public:
+        MnextPredictionWord(MnextEngine *engine, int candidate, fcitx::Text text)
+            : fcitx::CandidateWord(std::move(text)), engine_(engine),
+              candidate_(candidate) {}
+
+        void select(fcitx::InputContext *ic) const override {
+            engine_->selectPrediction(ic, candidate_);
+        }
+
+    private:
+        MnextEngine *engine_;
+        int candidate_;
+    };
+
     void selectCandidate(fcitx::InputContext *ic, int candidate) {
         if (!analysis_) {
             return;
         }
         mnext_choose(analysis_, mnext_current(analysis_), candidate);
+        update(ic);
+    }
+
+    void selectPrediction(fcitx::InputContext *ic, int candidate) {
+        if (!predictions_) {
+            return;
+        }
+        const std::string reading =
+            take(mnext_prediction_reading(predictions_, candidate));
+        const std::string surface = take(
+            mnext_prediction_commit(engine_, predictions_, candidate, profile_));
+        clearPredictions();
+        buffer_.clear();
+        if (!surface.empty()) {
+            lastReading_ = reading;
+            lastSurface_ = surface;
+            ic->commitString(surface);
+        }
         update(ic);
     }
 
@@ -507,6 +548,13 @@ private:
         }
     }
 
+    void clearPredictions() {
+        if (predictions_) {
+            mnext_predictions_free(predictions_);
+            predictions_ = nullptr;
+        }
+    }
+
     void update(fcitx::InputContext *ic) {
         if (!ic) {
             return;
@@ -515,11 +563,31 @@ private:
         panel.setAuxUp(fcitx::Text(auxText(profile_, eisu_)));
         if (!analysis_) {
             panel.setClientPreedit(fcitx::Text(buffer_.empty() ? "" : kana()));
-            panel.setCandidateList(nullptr);
+            clearPredictions();
+            if (!buffer_.empty()) {
+                predictions_ = mnext_predict(engine_, buffer_.c_str());
+            }
+            if (!predictions_) {
+                panel.setCandidateList(nullptr);
+            } else {
+                auto list = std::make_unique<fcitx::CommonCandidateList>();
+                list->setLayoutHint(fcitx::CandidateLayoutHint::Vertical);
+                list->setPageSize(9);
+                const int count = mnext_prediction_count(predictions_);
+                for (int index = 0; index < count; index++) {
+                    list->append<MnextPredictionWord>(
+                        this, index,
+                        fcitx::Text(take(mnext_prediction_surface(
+                            engine_, predictions_, index, profile_))));
+                }
+                list->setGlobalCursorIndex(0);
+                panel.setCandidateList(std::move(list));
+            }
             ic->updatePreedit();
             ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
             return;
         }
+        clearPredictions();
 
         fcitx::Text text;
         const int current = mnext_current(analysis_);
@@ -560,6 +628,7 @@ private:
 
     MnextEngineHandle *engine_ = nullptr;
     MnextAnalysisHandle *analysis_ = nullptr;
+    MnextPredictionHandle *predictions_ = nullptr;
     std::string buffer_;
     std::string lastReading_;
     std::string lastSurface_;
