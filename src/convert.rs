@@ -1,20 +1,29 @@
 use crate::lexicon::Lexicon;
+use crate::number;
 use crate::profile::Profile;
+use crate::symbols;
 use crate::unknown;
-use std::num::NonZeroUsize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Word(Option<NonZeroUsize>);
+pub enum Word {
+    Known(usize),
+    Unknown,
+    Symbol(&'static str),
+    Number(number::Style),
+}
 
 impl Word {
-    pub const UNKNOWN: Word = Word(None);
+    pub const UNKNOWN: Word = Word::Unknown;
 
     pub fn known(index: usize) -> Word {
-        Word(NonZeroUsize::new(index + 1))
+        Word::Known(index)
     }
 
     pub fn index(self) -> Option<usize> {
-        self.0.map(|value| value.get() - 1)
+        match self {
+            Word::Known(index) => Some(index),
+            _ => None,
+        }
     }
 }
 
@@ -62,10 +71,37 @@ struct Node {
 }
 
 pub fn word_surface(lexicon: &Lexicon, word: Word, reading: &str, profile: Profile) -> String {
-    match word.index() {
-        Some(index) => lexicon.surface(index, profile).to_string(),
-        None => unknown::surface(reading),
+    match word {
+        Word::Known(index) => lexicon.surface(index, profile).to_string(),
+        Word::Unknown => unknown::surface(reading),
+        Word::Symbol(surface) => surface.to_string(),
+        Word::Number(style) => number::surface(reading, style),
     }
+}
+
+fn literal_end(reading: &str, begin: usize) -> Option<usize> {
+    let first = reading[begin..].chars().next()?;
+    if first.is_ascii_digit() {
+        let mut end = begin;
+        while let Some(character) = reading[end..].chars().next() {
+            if !character.is_ascii_digit() {
+                break;
+            }
+            end += character.len_utf8();
+        }
+        Some(end)
+    } else if symbols::is_key(first) {
+        Some(begin + first.len_utf8())
+    } else {
+        None
+    }
+}
+
+fn literal_start(reading: &str) -> bool {
+    reading
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_digit() || symbols::is_key(character))
 }
 
 pub fn best_path(
@@ -115,10 +151,16 @@ fn search(
                 continue;
             }
             let mut end = begin;
-            while end < reading.len() {
-                end += reading[end..].chars().next().map_or(1, char::len_utf8);
-                if end < reading.len() && !by_begin[end].is_empty() {
-                    break;
+            if let Some(limit) = literal_end(reading, begin) {
+                end = limit;
+            } else {
+                while end < reading.len() {
+                    end += reading[end..].chars().next().map_or(1, char::len_utf8);
+                    if end < reading.len()
+                        && (!by_begin[end].is_empty() || literal_start(&reading[end..]))
+                    {
+                        break;
+                    }
                 }
             }
             by_begin[begin].push(nodes.len());

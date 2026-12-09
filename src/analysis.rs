@@ -1,6 +1,8 @@
 use crate::convert::{best_path, word_surface, NoPreference, Preference, Scorer, Segment, Word};
 use crate::lexicon::Lexicon;
+use crate::number;
 use crate::profile::Profile;
+use crate::symbols;
 
 pub struct Analysis {
     pub reading: String,
@@ -41,40 +43,74 @@ fn ordered_candidates(
     let Some(segment) = segments.get(position) else {
         return Vec::new();
     };
-    if segment.word == Word::UNKNOWN {
-        return vec![Word::UNKNOWN];
-    }
     let span = &reading[segment.begin..segment.end];
     let previous = position.checked_sub(1).map(|index| segments[index]);
     let next = segments.get(position + 1).copied();
-    let mut list: Vec<Word> = lexicon
-        .candidates(reading, segment.begin, segment.end)
-        .into_iter()
-        .map(Word::known)
-        .collect();
-    list.sort_by_key(|word| {
-        let Some(index) = word.index() else {
-            return (u32::MAX, usize::MAX);
-        };
-        let entry = lexicon.entry(index);
-        let candidate = Segment {
-            word: *word,
-            begin: segment.begin,
-            end: segment.end,
-            lid: entry.lid,
-            rid: entry.rid,
-        };
-        let mut cost = entry
-            .cost
-            .saturating_sub(preference.bonus(span, entry.modern));
-        cost += scorer.connect(previous, candidate);
-        match next {
-            Some(following) => cost += scorer.connect(Some(candidate), following),
-            None => cost += scorer.finish(Some(candidate)),
+    let mut scored: Vec<(u32, u8, usize, Word)> = Vec::new();
+
+    if segment.word != Word::UNKNOWN {
+        for index in lexicon.candidates(reading, segment.begin, segment.end) {
+            let entry = lexicon.entry(index);
+            let candidate = Segment {
+                word: Word::known(index),
+                begin: segment.begin,
+                end: segment.end,
+                lid: entry.lid,
+                rid: entry.rid,
+            };
+            let mut cost = entry
+                .cost
+                .saturating_sub(preference.bonus(span, entry.modern));
+            cost += scorer.connect(previous, candidate);
+            match next {
+                Some(following) => cost += scorer.connect(Some(candidate), following),
+                None => cost += scorer.finish(Some(candidate)),
+            }
+            scored.push((cost, 0, index, Word::known(index)));
         }
-        (cost, index)
-    });
-    list
+    }
+
+    for (order, (word, cost)) in literal_candidates(span, preference).into_iter().enumerate() {
+        scored.push((cost, 1, order, word));
+    }
+
+    if scored.is_empty() {
+        return vec![Word::UNKNOWN];
+    }
+    scored.sort_by_key(|(cost, kind, order, _)| (*cost, *kind, *order));
+    scored.into_iter().map(|(_, _, _, word)| word).collect()
+}
+
+const LITERAL_COST: u32 = 3_600;
+const NAME_COST: u32 = 100_000;
+
+fn literal_candidates(reading: &str, preference: &dyn Preference) -> Vec<(Word, u32)> {
+    let mut found: Vec<(Word, u32)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    if !reading.is_empty() && reading.chars().all(|character| character.is_ascii_digit()) {
+        for style in number::STYLES {
+            let surface = number::surface(reading, style);
+            if seen.iter().any(|value| value == &surface) {
+                continue;
+            }
+            let cost = LITERAL_COST.saturating_sub(preference.bonus(reading, &surface));
+            found.push((Word::Number(style), cost));
+            seen.push(surface);
+        }
+    } else if let Some((full, half)) = symbols::key(reading) {
+        for surface in [full, half] {
+            let cost = LITERAL_COST.saturating_sub(preference.bonus(reading, surface));
+            found.push((Word::Symbol(surface), cost));
+        }
+    } else if let Some(surfaces) = symbols::names(reading) {
+        for surface in surfaces {
+            let cost = NAME_COST.saturating_sub(preference.bonus(reading, surface));
+            found.push((Word::Symbol(surface), cost));
+        }
+    }
+
+    found
 }
 
 impl Analysis {
@@ -94,6 +130,19 @@ impl Analysis {
 
     pub fn entry(&self, segment: usize) -> Option<usize> {
         self.word(segment)?.index()
+    }
+
+    pub fn candidate_modern(&self, lexicon: &Lexicon, segment: usize) -> Option<String> {
+        match self.word(segment)? {
+            Word::Known(index) => Some(lexicon.entry(index).modern.to_string()),
+            Word::Unknown => None,
+            word => Some(word_surface(
+                lexicon,
+                word,
+                self.segment_reading(segment),
+                Profile::Gendai,
+            )),
+        }
     }
 
     pub fn segment_reading(&self, segment: usize) -> &str {

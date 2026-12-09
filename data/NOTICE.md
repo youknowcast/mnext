@@ -19,6 +19,10 @@ Google mozc の OSS 辞書。`build/fetch.sh` で取得する。リポジトリ�
 
 手で書いた例外とコストの調整。丸谷君2000 は語彙の参考に留め、データは同梱していない。
 
+## data/symbols.tsv
+
+記号の名前と候補の対応。手で書いた小さな表。
+
 ## 生成物
 
 `data/forms.bin` と `data/connection.bin` は `build/build.py` が作る。リポジトリには含めない。
