@@ -133,6 +133,34 @@ fcitx5 -d --replace
 ```
 
 
+## 設定
+
+句読点と既定の表記プロファイルは `data/config.tsv`（`MNNEXT_DATA` を設定していればその下）に保存する。`key<TAB>value` の 2 列で、キーは `punctuation` と `profile`。
+
+| キー | 値 | 既定 |
+| --- | --- | --- |
+| `punctuation` | `comma_period`（`，` `．`）/ `japanese`（`、` `。`） | `comma_period` |
+| `profile` | `gendai` / `kyu` / `maruya` | `kyu` |
+
+```
+./target/debug/mnext config set punctuation japanese
+./target/debug/mnext config get punctuation
+./target/debug/mnext config list
+```
+
+`config set` は値を検証してから書く。知らないキーや値は受け付けない。`config get` と `config list` はファイルが無ければ既定を返す。
+
+句読点の設定は、仮名のバッファをそのまま確定するとき（Enter）に `,` `.` を全角へ写す対応に効く。`japanese` なら `、` `。`、`comma_period` なら `，` `．`。変換（Space）の候補は今まで通り `，` `．` と半角を出す。
+
+既定プロファイルは CLI と Fcitx5 の起動時に読む。CLI では `--profile` が優先。Fcitx5 はアドオンを読み直すまで反映しない。
+
+```
+fcitx5 -d --replace
+```
+
+Ctrl+Alt+1/2/3 の一時的な切り替えは今まで通りで、設定ファイルは書き換えない。`data/config.tsv` は `config set` が作るので版管理しない。
+
+
 ## Fcitx5
 
 ```
@@ -235,6 +263,7 @@ cargo test --lib
 | `data/chars.tsv` | 新字体 298 組の旧字体 | 含める |
 | `data/costs.tsv` | 語単位のコスト上書き | 含める |
 | `data/symbols.tsv` | 記号の名前と候補 | 含める |
+| `data/config.tsv` | 句読点と既定プロファイル | 含めない（`config set`） |
 | `data/words.tsv` | 登録した語（読み、表記、旧字旧仮名、丸谷式） | 含めない（`word add`） |
 | `local/vocab.tsv` | 丸谷君2000 を種にした語彙表 | 含めない |
 

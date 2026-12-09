@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod capi;
+pub mod config;
 pub mod connection;
 pub mod convert;
 pub mod eisu;

@@ -1,4 +1,60 @@
+use std::str::FromStr;
 use std::sync::OnceLock;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Punctuation {
+    CommaPeriod,
+    Japanese,
+}
+
+impl Punctuation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Punctuation::CommaPeriod => "comma_period",
+            Punctuation::Japanese => "japanese",
+        }
+    }
+
+    pub fn code(self) -> i32 {
+        match self {
+            Punctuation::CommaPeriod => 0,
+            Punctuation::Japanese => 1,
+        }
+    }
+
+    pub fn from_code(value: i32) -> Self {
+        match value {
+            1 => Punctuation::Japanese,
+            _ => Punctuation::CommaPeriod,
+        }
+    }
+
+    pub fn comma(self) -> &'static str {
+        match self {
+            Punctuation::CommaPeriod => "，",
+            Punctuation::Japanese => "、",
+        }
+    }
+
+    pub fn period(self) -> &'static str {
+        match self {
+            Punctuation::CommaPeriod => "．",
+            Punctuation::Japanese => "。",
+        }
+    }
+}
+
+impl FromStr for Punctuation {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "comma_period" => Ok(Punctuation::CommaPeriod),
+            "japanese" => Ok(Punctuation::Japanese),
+            other => Err(format!("知らない句読点: {other}")),
+        }
+    }
+}
 
 const KEYS: &[(char, &str, &str)] = &[
     ('!', "！", "!"),
@@ -38,6 +94,28 @@ pub fn is_key(character: char) -> bool {
     KEYS.iter().any(|(key, _, _)| *key == character)
 }
 
+pub fn full_width(character: char, punctuation: Punctuation) -> Option<&'static str> {
+    match character {
+        ',' => Some(punctuation.comma()),
+        '.' => Some(punctuation.period()),
+        _ => KEYS
+            .iter()
+            .find(|(key, _, _)| *key == character)
+            .map(|(_, full, _)| *full),
+    }
+}
+
+pub fn full_width_text(value: &str, punctuation: Punctuation) -> String {
+    let mut result = String::with_capacity(value.len());
+    for character in value.chars() {
+        match full_width(character, punctuation) {
+            Some(full) => result.push_str(full),
+            None => result.push(character),
+        }
+    }
+    result
+}
+
 pub fn is_literal(span: &str) -> bool {
     !span.is_empty()
         && (span.chars().all(|character| character.is_ascii_digit()) || key(span).is_some())
@@ -71,7 +149,9 @@ fn parse(text: &'static str) -> Vec<NameEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_key, key, names};
+    use super::{full_width_text, is_key, key, names, Punctuation};
+    use crate::capi::{mnext_free_string, mnext_full_width};
+    use std::ffi::{CStr, CString};
 
     #[test]
     fn keys_have_a_full_and_a_half_form() {
@@ -82,6 +162,27 @@ mod tests {
         assert_eq!(key(",,"), None);
         assert!(is_key('{'));
         assert!(!is_key('a'));
+    }
+
+    #[test]
+    fn full_width_follows_the_punctuation_setting() {
+        assert_eq!(full_width_text("a,b.", Punctuation::CommaPeriod), "a，b．");
+        assert_eq!(full_width_text("a,b.", Punctuation::Japanese), "a、b。");
+        assert_eq!(
+            full_width_text("かっこ[", Punctuation::Japanese),
+            "かっこ「"
+        );
+    }
+
+    #[test]
+    fn c_api_full_width_follows_the_punctuation_setting() {
+        let input = CString::new("a,b.").expect("cstring");
+        for (code, expected) in [(0, "a，b．"), (1, "a、b。")] {
+            let raw = mnext_full_width(input.as_ptr(), code);
+            let value = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_string();
+            assert_eq!(value, expected);
+            unsafe { mnext_free_string(raw) };
+        }
     }
 
     #[test]
