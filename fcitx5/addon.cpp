@@ -20,6 +20,16 @@ constexpr int kKyu = 0;
 constexpr int kGendai = 1;
 constexpr int kMaruya = 2;
 
+constexpr const char *kProfileLabels[] = {"旧", "現", "丸"};
+
+std::string auxText(int profile, bool eisu) {
+    std::string text = kProfileLabels[profile];
+    if (eisu) {
+        text += " 英数";
+    }
+    return text;
+}
+
 const char *fullWidth(char character) {
     switch (character) {
     case ',':
@@ -502,7 +512,7 @@ private:
             return;
         }
         auto &panel = ic->inputPanel();
-        panel.setAuxUp(fcitx::Text(eisu_ ? "英数" : ""));
+        panel.setAuxUp(fcitx::Text(auxText(profile_, eisu_)));
         if (!analysis_) {
             panel.setClientPreedit(fcitx::Text(buffer_.empty() ? "" : kana()));
             panel.setCandidateList(nullptr);
