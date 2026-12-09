@@ -16,6 +16,8 @@ char *mnext_kana(const char *input);
 char *mnext_full_width(const char *input, int punctuation);
 int mnext_config_profile(const char *path);
 int mnext_config_punctuation(const char *path);
+int mnext_config_spacing(const char *path);
+char *mnext_spacing(const char *text, const char *before, const char *after);
 char *mnext_eisu_character(unsigned int key);
 char *mnext_convert(MnextEngineHandle *engine, const char *input, int profile);
 

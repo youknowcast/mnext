@@ -135,12 +135,13 @@ fcitx5 -d --replace
 
 ## 設定
 
-句読点と既定の表記プロファイルは `data/config.tsv`（`MNNEXT_DATA` を設定していればその下）に保存する。`key<TAB>value` の 2 列で、キーは `punctuation` と `profile`。
+句読点、既定の表記プロファイル、和欧スペースは `data/config.tsv`（`MNNEXT_DATA` を設定していればその下）に保存する。`key<TAB>value` の 2 列で、キーは `punctuation`、`profile`、`spacing`。
 
 | キー | 値 | 既定 |
 | --- | --- | --- |
 | `punctuation` | `comma_period`（`，` `．`）/ `japanese`（`、` `。`） | `comma_period` |
 | `profile` | `gendai` / `kyu` / `maruya` | `kyu` |
+| `spacing` | `on` / `off` | `on` |
 
 ```
 ./target/debug/mnext config set punctuation japanese
@@ -159,6 +160,20 @@ fcitx5 -d --replace
 ```
 
 Ctrl+Alt+1/2/3 の一時的な切り替えは今まで通りで、設定ファイルは書き換えない。`data/config.tsv` は `config set` が作るので版管理しない。
+
+
+## 和欧スペース
+
+確定するとき、確定する文字列とカーソルの前後のテキストが和文と半角英数字の境目になっていれば、半角スペースを 1 つ入れる。`この`、`IME`、`は` の順に確定すると `この IME は` になる。和文とはかなと漢字を指す。
+
+文頭と文末、句読点や括弧の隣、すでに空白がある場所には入れない。`IME` のあとに `．` が続くときは `IME．` のままで、`（` のあとに `IME` が続くときも `（IME` のまま。周辺テキストを取得できないアプリでは何もしない。
+
+```
+./target/debug/mnext config set spacing off
+./target/debug/mnext config set spacing on
+```
+
+`spacing` が `off` なら何も入れない。Fcitx5 はアドオンを読み直すまで反映しない。
 
 
 ## Fcitx5
@@ -246,7 +261,7 @@ cargo test
 
 辞書にない語の登録は `tests/words.rs` の 3 件で見る。追加 → 変換 → 削除 → 変換できない、表記規則の適用、重複登録の上書き。
 
-英数モードの素通りは `src/eisu.rs` の単体テストで見る。データが無くても通る。
+英数モードの素通りは `src/eisu.rs` の単体テストで見る。和欧スペースの境界は `src/spacing.rs` の単体テストで見る。データが無くても通る。
 
 ```
 cargo test --lib
@@ -263,7 +278,7 @@ cargo test --lib
 | `data/chars.tsv` | 新字体 298 組の旧字体 | 含める |
 | `data/costs.tsv` | 語単位のコスト上書き | 含める |
 | `data/symbols.tsv` | 記号の名前と候補 | 含める |
-| `data/config.tsv` | 句読点と既定プロファイル | 含めない（`config set`） |
+| `data/config.tsv` | 句読点、既定プロファイル、和欧スペース | 含めない（`config set`） |
 | `data/words.tsv` | 登録した語（読み、表記、旧字旧仮名、丸谷式） | 含めない（`word add`） |
 | `local/vocab.tsv` | 丸谷君2000 を種にした語彙表 | 含めない |
 

@@ -79,6 +79,7 @@ public:
         const std::string config = base + "/config.tsv";
         profile_ = mnext_config_profile(config.c_str());
         punctuation_ = mnext_config_punctuation(config.c_str());
+        spacing_ = mnext_config_spacing(config.c_str()) != 0;
         engine_ = mnext_engine_new((base + "/forms.bin").c_str(),
                                    (base + "/connection.bin").c_str(),
                                    (base + "/learning.tsv").c_str());
@@ -149,7 +150,7 @@ public:
         if (eisu_) {
             const std::string text = take(mnext_eisu_character(key.sym()));
             if (!text.empty()) {
-                ic->commitString(text);
+                ic->commitString(applySpacing(ic, text));
                 event.filterAndAccept();
             }
             return;
@@ -363,7 +364,7 @@ private:
         if (!surface.empty()) {
             lastReading_ = reading;
             lastSurface_ = surface;
-            ic->commitString(surface);
+            ic->commitString(applySpacing(ic, surface));
         }
         update(ic);
     }
@@ -393,7 +394,7 @@ private:
         if (!text.empty()) {
             lastReading_ = text;
             lastSurface_ = text;
-            ic->commitString(text);
+            ic->commitString(applySpacing(ic, text));
         }
         update(ic);
     }
@@ -414,7 +415,7 @@ private:
         ic->inputPanel().setClientPreedit(fcitx::Text());
         ic->inputPanel().setCandidateList(nullptr);
         if (!text.empty()) {
-            ic->commitString(text);
+            ic->commitString(applySpacing(ic, text));
         }
         ic->updatePreedit();
     }
@@ -433,7 +434,7 @@ private:
         buffer_.clear();
         reconverting_ = false;
         if (!prefix.empty()) {
-            ic->commitString(prefix);
+            ic->commitString(applySpacing(ic, prefix));
         }
         if (!remaining.empty()) {
             analysis_ = mnext_analyze_reading(engine_, remaining.c_str());
@@ -462,9 +463,16 @@ private:
             return false;
         }
         const std::string before = utf8Prefix(text, cursor);
-        if (before.size() < lastSurface_.size() ||
-            before.compare(before.size() - lastSurface_.size(), lastSurface_.size(),
-                           lastSurface_) != 0) {
+        const std::string spaced = lastSurface_ + " ";
+        size_t remove = 0;
+        if (before.size() >= spaced.size() &&
+            before.compare(before.size() - spaced.size(), spaced.size(), spaced) == 0) {
+            remove = utf8Length(spaced);
+        } else if (before.size() >= lastSurface_.size() &&
+                   before.compare(before.size() - lastSurface_.size(),
+                                  lastSurface_.size(), lastSurface_) == 0) {
+            remove = utf8Length(lastSurface_);
+        } else {
             return false;
         }
         analysis_ = mnext_analyze_reading(engine_, lastReading_.c_str());
@@ -472,7 +480,7 @@ private:
             return false;
         }
         reconverting_ = true;
-        const int length = static_cast<int>(utf8Length(lastSurface_));
+        const int length = static_cast<int>(remove);
         ic->deleteSurroundingText(-length, static_cast<unsigned int>(length));
         update(ic);
         return true;
@@ -487,7 +495,7 @@ private:
         clearAnalysis();
         buffer_.clear();
         if (ic && !text.empty()) {
-            ic->commitString(text);
+            ic->commitString(applySpacing(ic, text));
         }
     }
 
@@ -501,6 +509,24 @@ private:
 
     std::string kana() {
         return take(mnext_kana(buffer_.c_str()));
+    }
+
+    std::string applySpacing(fcitx::InputContext *ic, const std::string &text) {
+        if (!spacing_ || text.empty()) {
+            return text;
+        }
+        const fcitx::SurroundingText &surrounding = ic->surroundingText();
+        if (!surrounding.isValid()) {
+            return text;
+        }
+        const std::string &whole = surrounding.text();
+        const unsigned int cursor = surrounding.cursor();
+        if (cursor != surrounding.anchor() || cursor > utf8Length(whole)) {
+            return text;
+        }
+        const std::string before = utf8Prefix(whole, cursor);
+        const std::string after = whole.substr(before.size());
+        return take(mnext_spacing(text.c_str(), before.c_str(), after.c_str()));
     }
 
     void clearAnalysis() {
@@ -597,6 +623,7 @@ private:
     bool reconverting_ = false;
     int profile_ = kKyu;
     int punctuation_ = 0;
+    bool spacing_ = true;
     bool eisu_ = false;
 };
 

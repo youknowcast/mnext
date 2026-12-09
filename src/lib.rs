@@ -11,6 +11,7 @@ pub mod orthography;
 pub mod predict;
 pub mod profile;
 pub mod romaji;
+pub mod spacing;
 pub mod symbols;
 pub mod unknown;
 pub mod words;
