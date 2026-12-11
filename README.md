@@ -2,6 +2,8 @@
 
 旧字旧仮名と丸谷式で書くための IME。第一の対象は Linux の Fcitx5。
 
+丸谷式は、作家・丸谷才一の記法に敬意を表した独自の実装である。丸谷君2000（https://www7b.biglobe.ne.jp/~w3c/ksmiracle/Kokugo/IME/Maruya.html）を原典とするものではなく、そのデータもコードも含まない。特定の作者や関係者による公認ではない。
+
 ## ビルド
 
 ```
@@ -131,6 +133,8 @@ Fcitx5 は次に入力メソッドを `activate` したとき、`forms.bin`、`c
 ## 書いている語を相談する
 
 `mnext ask` は、いま書いている語を外部のコマンドに渡し、返答が語単位なら `data/words.tsv` に反映する。規則の話なら自動適用せず、提案として残す。
+
+入力と mnext の出力は、設定したコマンドの標準入力に渡る。外部に送るコマンドを設定すると、その内容は外部に出る。道具を持つ agent を使うコマンドは、リポジトリの他のファイルを読み得る。相談だけなら、道具を持たないコマンドにする。
 
 ```
 ./target/debug/mnext ask --text yosasau --command 'llm-cli'
@@ -321,6 +325,9 @@ cargo test --lib
 | `data/costs.tsv` | 語単位のコスト上書き | 含める |
 | `data/symbols.tsv` | 記号の名前と候補 | 含める |
 | `data/ask-prompt.txt` | ask の静的な前置き | 含める |
+| `data/LICENSE-apache-2.0.txt` | `chars.tsv` の元データの Apache-2.0 条文 | 含める |
+| `data/LICENSE-mozc.txt` | mozc 辞書のライセンス条文 | 含める |
+| `build/mozc.sha256` | mozc 辞書の照合ハッシュ | 含める |
 | `data/config.tsv` | 句読点、既定プロファイル、漢字と有標性の方針、和欧スペース | 含めない（`config set`） |
 | `data/words.tsv` | 登録した語（読み、表記、旧字旧仮名、丸谷式） | 含めない（`word add`） |
 | `local/vocab.tsv` | 丸谷君2000 を種にした語彙表 | 含めない |
@@ -328,6 +335,10 @@ cargo test --lib
 | `local/proposals/` | ask が保存した規則の提案 | 含めない |
 
 出典と条件は [data/NOTICE.md](data/NOTICE.md)。`local/` は手元だけに置く。無くても `build/build.py` と `cargo test` は通る。
+
+## ライセンス
+
+コードと、特記のないデータは MIT。全文は [LICENSE](LICENSE)。第三者データの条件は [data/NOTICE.md](data/NOTICE.md) にあり、`data/chars.tsv` は Apache-2.0、mozc の辞書は [data/LICENSE-mozc.txt](data/LICENSE-mozc.txt) の条件に従う。
 
 ## 資料
 
