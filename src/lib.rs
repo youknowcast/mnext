@@ -7,6 +7,7 @@ pub mod convert;
 pub mod eisu;
 pub mod learning;
 pub mod lexicon;
+pub mod markedness;
 pub mod number;
 pub mod orthography;
 pub mod predict;
