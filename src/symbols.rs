@@ -70,6 +70,7 @@ const KEYS: &[(char, &str, &str)] = &[
     (':', "：", ":"),
     (';', "；", ";"),
     ('~', "〜", "~"),
+    ('/', "・", "/"),
 ];
 
 struct NameEntry {
@@ -158,6 +159,7 @@ mod tests {
         assert_eq!(key(","), Some(("，", ",")));
         assert_eq!(key("["), Some(("「", "[")));
         assert_eq!(key("~"), Some(("〜", "~")));
+        assert_eq!(key("/"), Some(("・", "/")));
         assert_eq!(key("a"), None);
         assert_eq!(key(",,"), None);
         assert!(is_key('{'));
@@ -166,6 +168,7 @@ mod tests {
 
     #[test]
     fn full_width_follows_the_punctuation_setting() {
+        assert_eq!(full_width_text("a/b", Punctuation::CommaPeriod), "a・b");
         assert_eq!(full_width_text("a,b.", Punctuation::CommaPeriod), "a，b．");
         assert_eq!(full_width_text("a,b.", Punctuation::Japanese), "a、b。");
         assert_eq!(
