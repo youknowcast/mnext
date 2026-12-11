@@ -40,6 +40,7 @@ def load_ortho():
     for local in (ROOT / "local" / "vocab.tsv", ROOT / "local" / "overrides.tsv"):
         if local.is_file():
             files.append(local)
+            print("local/ の語彙を使つた。配布物には含めないこと", file=sys.stderr)
     for path in files:
         for fields in rows(path):
             if len(fields) != 5:

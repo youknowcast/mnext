@@ -1,3 +1,6 @@
+# 出典: new-village/joyo-kanji (Apache-2.0) の kanji.json を逆引きした。https://github.com/new-village/joyo-kanji
+# 変更: 逆引きして字形が変わらない組を除き、弁を追加した (Apache-2.0 §4(b))。
+# ライセンス全文: data/LICENSE-apache-2.0.txt
 # char	kyu	maruya
 万	萬	-
 与	與	-
