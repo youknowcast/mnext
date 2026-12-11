@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod ask;
 pub mod capi;
 pub mod config;
 pub mod connection;
@@ -12,6 +13,7 @@ pub mod predict;
 pub mod profile;
 pub mod romaji;
 pub mod spacing;
+pub mod state;
 pub mod symbols;
 pub mod unknown;
 pub mod words;
