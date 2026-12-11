@@ -149,6 +149,10 @@ fn romaji_accepts_common_variants() {
     assert_eq!(romaji::to_kana("n'"), "ん");
     assert_eq!(romaji::to_kana("vu"), "ゔ");
     assert_eq!(romaji::to_kana("kitte"), "きって");
+    assert_eq!(romaji::to_kana("arufabetto"), "あるふぁべっと");
+    assert_eq!(romaji::to_kana("fa"), "ふぁ");
+    assert_eq!(romaji::to_kana("va"), "ゔぁ");
+    assert_eq!(romaji::to_kana("thi"), "てぃ");
 }
 
 #[test]

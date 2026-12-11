@@ -37,9 +37,9 @@ def load_ortho():
     by_key = {}
     by_surface = {}
     files = [DATA / "ortho.tsv"]
-    local = ROOT / "local" / "vocab.tsv"
-    if local.is_file():
-        files.append(local)
+    for local in (ROOT / "local" / "vocab.tsv", ROOT / "local" / "overrides.tsv"):
+        if local.is_file():
+            files.append(local)
     for path in files:
         for fields in rows(path):
             if len(fields) != 5:
