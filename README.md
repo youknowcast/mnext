@@ -126,7 +126,7 @@ $ ./target/debug/mnext conv koutarou
 
 登録語は辞書語より低いコストで変換に加わる。品詞は名詞一般（連接 ID 1851）。旧字旧仮名と丸谷式はビルドと同じ規則（`data/ortho.tsv` の語の表記と `data/chars.tsv` の字表、促音・拗音の大書き）で登録時に導く。規則で導けない字は現代表記のまま残す。
 
-Fcitx5 は次に入力メソッドを `activate` したとき、`forms.bin`、`connection.bin`、`words.tsv`、`learning.tsv`、`config.tsv` の mtime とサイズを見る。変わっていればエンジンを読み直すので、登録したあと入力を離れて戻れば、再起動せずに次の変換から効く。
+Fcitx5 は次に入力メソッドを `activate` したとき、`forms.bin`、`connection.bin`、`words.tsv`、`learning.tsv`、`config.tsv`、`markedness.tsv`、`chars.tsv` の mtime とサイズを見る。変わっていればエンジンを読み直すので、登録したあと入力を離れて戻れば、再起動せずに次の変換から効く。
 
 ## 書いている語を相談する
 
@@ -167,11 +167,13 @@ cp "$state" /tmp/mnext-state.tsv
 
 ## 設定
 
-句読点、既定の表記プロファイル、和欧スペース、ask のコマンドは `data/config.tsv`（`MNNEXT_DATA` を設定していればその下）に保存する。`key<TAB>value` の 2 列で、キーは `ask.command`、`punctuation`、`profile`、`spacing`。
+句読点、既定の表記プロファイル、漢字の方針、有標性の方針、和欧スペース、ask のコマンドは `data/config.tsv`（`MNNEXT_DATA` を設定していればその下）に保存する。`key<TAB>value` の 2 列で、キーは `ask.command`、`kanji`、`markedness`、`punctuation`、`profile`、`spacing`。
 
 | キー | 値 | 既定 |
 | --- | --- | --- |
 | `ask.command` | `sh -c` に渡すコマンド | 空（未設定） |
+| `kanji` | `modern` / `balanced` / `traditional` | 空（未設定） |
+| `markedness` | `ignore` / `avoidHigh` / `avoid` | `ignore`（空と同じ） |
 | `punctuation` | `comma_period`（`，` `．`）/ `japanese`（`、` `。`） | `comma_period` |
 | `profile` | `gendai` / `kyu` / `maruya` | `kyu` |
 | `spacing` | `on` / `off` | `on` |
@@ -187,6 +189,16 @@ cp "$state" /tmp/mnext-state.tsv
 句読点の設定は、仮名のバッファをそのまま確定するとき（Enter）に `,` `.` を全角へ写す対応に効く。`japanese` なら `、` `。`、`comma_period` なら `，` `．`。変換（Space）の候補は今まで通り `，` `．` と半角を出す。
 
 既定プロファイルは CLI と Fcitx5 の起動時に読む。CLI では `--profile` が優先。Fcitx5 は次に `activate` したとき、設定ファイルが変わっていれば読み直す。
+
+### 漢字の有標性
+
+`kanji` は仮名遣いを変えずに漢字の側だけを選ぶ。`kanji` が空で `markedness` が `ignore` のときは、これまでと同じ表記になる。空なら `profile` のまま。`modern` は新字、`traditional` は旧字、`balanced` は丸谷式の surface を基にして、`low` と評価した字だけ旧字へ昇格する。未評価の字と `high` `medium` の字は新字のまま。`profile` が `gendai` のときは `kanji` を無視する。
+
+`markedness` は旧字のうち有標な字を新字へ戻す。`avoidHigh` は `high`、`avoid` は `high` と `medium` を戻す。`ignore` は何もしない。戻す・昇格するのは `data/markedness.tsv` に載った字だけで、`kind=word` の行があればその語の評価が字の評価より優先する。`words.tsv` に登録した語は利用者の明示指定なので触らない。
+
+有標性は候補から表記を削除しない。候補の順位とコストにも影響しない。表示と確定の文字列だけを変える。戻した表記は、プロファイルや `kanji` を切り替えればそのまま見られる。
+
+配布する表は `data/markedness.tsv`、手元の上書きは `local/markedness.tsv` に同じ形式で置く。上書きは `(kind, surface)` 単位で効く。形式はタブ区切りで、ヘッダは `# kind	surface	level	associations	status	note`。`kind` は `char` か `word`、`char` の `surface` は旧字、`word` の `surface` は現代の見出し、`level` は `low` `medium` `high`。未定義は「未評価」で、低いことではない。
 
 Ctrl+Alt+1/2/3 の一時的な切り替えは今まで通りで、設定ファイルは書き換えない。`data/config.tsv` は `config set` が作るので版管理しない。
 
@@ -305,12 +317,14 @@ cargo test --lib
 | `data/connection.bin` | ビルド後の連接コスト | 含めない（`build/build.py`） |
 | `data/ortho.tsv` | 読み、見出し、品詞、旧字旧仮名、丸谷式 | 含める |
 | `data/chars.tsv` | 新字体 298 組の旧字体 | 含める |
+| `data/markedness.tsv` | 字と語の有標性の評価 | 含める |
 | `data/costs.tsv` | 語単位のコスト上書き | 含める |
 | `data/symbols.tsv` | 記号の名前と候補 | 含める |
 | `data/ask-prompt.txt` | ask の静的な前置き | 含める |
-| `data/config.tsv` | 句読点、既定プロファイル、和欧スペース | 含めない（`config set`） |
+| `data/config.tsv` | 句読点、既定プロファイル、漢字と有標性の方針、和欧スペース | 含めない（`config set`） |
 | `data/words.tsv` | 登録した語（読み、表記、旧字旧仮名、丸谷式） | 含めない（`word add`） |
 | `local/vocab.tsv` | 丸谷君2000 を種にした語彙表 | 含めない |
+| `local/markedness.tsv` | 有標性の手元の上書き（`data/markedness.tsv` と同じ形式） | 含めない |
 | `local/proposals/` | ask が保存した規則の提案 | 含めない |
 
 出典と条件は [data/NOTICE.md](data/NOTICE.md)。`local/` は手元だけに置く。無くても `build/build.py` と `cargo test` は通る。
