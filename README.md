@@ -126,7 +126,7 @@ $ ./target/debug/mnext conv koutarou
 
 登録語は辞書語より低いコストで変換に加わる。品詞は名詞一般（連接 ID 1851）。旧字旧仮名と丸谷式はビルドと同じ規則（`data/ortho.tsv` の語の表記と `data/chars.tsv` の字表、促音・拗音の大書き）で登録時に導く。規則で導けない字は現代表記のまま残す。
 
-Fcitx5 は次に入力メソッドを `activate` したとき、`forms.bin`、`connection.bin`、`words.tsv`、`learning.tsv`、`config.tsv`、`markedness.tsv`、`chars.tsv` の mtime とサイズを見る。変わっていればエンジンを読み直すので、登録したあと入力を離れて戻れば、再起動せずに次の変換から効く。
+Fcitx5 は次に入力メソッドを `activate` したとき、`forms.bin`、`connection.bin`、`words.tsv`、`learning.tsv`、`config.tsv`、`markedness.tsv`、`chars.tsv`、`local/markedness.tsv` の mtime とサイズを見る。変わっていればエンジンを読み直すので、登録したあと入力を離れて戻れば、再起動せずに次の変換から効く。
 
 ## 書いている語を相談する
 

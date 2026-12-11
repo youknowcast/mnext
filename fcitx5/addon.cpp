@@ -109,6 +109,7 @@ struct DataStamp {
     FileStamp config;
     FileStamp markedness;
     FileStamp chars;
+    FileStamp localMarkedness;
 };
 
 bool sameStamp(const DataStamp &left, const DataStamp &right) {
@@ -118,7 +119,8 @@ bool sameStamp(const DataStamp &left, const DataStamp &right) {
            sameStamp(left.learning, right.learning) &&
            sameStamp(left.config, right.config) &&
            sameStamp(left.markedness, right.markedness) &&
-           sameStamp(left.chars, right.chars);
+           sameStamp(left.chars, right.chars) &&
+           sameStamp(left.localMarkedness, right.localMarkedness);
 }
 
 DataStamp stampOfData(const std::string &base) {
@@ -126,7 +128,7 @@ DataStamp stampOfData(const std::string &base) {
         stampOf(base + "/forms.bin"),  stampOf(base + "/connection.bin"),
         stampOf(base + "/words.tsv"),  stampOf(base + "/learning.tsv"),
         stampOf(base + "/config.tsv"), stampOf(base + "/markedness.tsv"),
-        stampOf(base + "/chars.tsv"),
+        stampOf(base + "/chars.tsv"),  stampOf(base + "/local/markedness.tsv"),
     };
 }
 
