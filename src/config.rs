@@ -5,11 +5,81 @@ use std::str::FromStr;
 use crate::profile::Profile;
 use crate::symbols::Punctuation;
 
-pub const KEYS: [&str; 4] = ["ask.command", "punctuation", "profile", "spacing"];
+pub const KEYS: [&str; 6] = [
+    "ask.command",
+    "kanji",
+    "markedness",
+    "punctuation",
+    "profile",
+    "spacing",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KanjiPreference {
+    Modern,
+    Balanced,
+    Traditional,
+}
+
+impl KanjiPreference {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KanjiPreference::Modern => "modern",
+            KanjiPreference::Balanced => "balanced",
+            KanjiPreference::Traditional => "traditional",
+        }
+    }
+}
+
+impl FromStr for KanjiPreference {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "modern" => Ok(KanjiPreference::Modern),
+            "balanced" => Ok(KanjiPreference::Balanced),
+            "traditional" => Ok(KanjiPreference::Traditional),
+            other => Err(format!("知らない漢字の方針: {other}")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkednessPolicy {
+    #[default]
+    Ignore,
+    AvoidHigh,
+    Avoid,
+}
+
+impl MarkednessPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MarkednessPolicy::Ignore => "ignore",
+            MarkednessPolicy::AvoidHigh => "avoidHigh",
+            MarkednessPolicy::Avoid => "avoid",
+        }
+    }
+}
+
+impl FromStr for MarkednessPolicy {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "ignore" => Ok(MarkednessPolicy::Ignore),
+            "avoidHigh" => Ok(MarkednessPolicy::AvoidHigh),
+            "avoid" => Ok(MarkednessPolicy::Avoid),
+            other => Err(format!("知らない有標性の方針: {other}")),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub ask_command: String,
+    pub kanji: Option<KanjiPreference>,
+    pub markedness: MarkednessPolicy,
     pub punctuation: Punctuation,
     pub profile: Profile,
     pub spacing: bool,
@@ -19,6 +89,8 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             ask_command: String::new(),
+            kanji: None,
+            markedness: MarkednessPolicy::Ignore,
             punctuation: Punctuation::CommaPeriod,
             profile: Profile::Kyu,
             spacing: true,
@@ -67,6 +139,16 @@ impl Config {
     pub fn get(&self, key: &str) -> Option<String> {
         match key {
             "ask.command" => Some(self.ask_command.clone()),
+            "kanji" => Some(
+                self.kanji
+                    .map(KanjiPreference::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+            "markedness" => Some(match self.markedness {
+                MarkednessPolicy::Ignore => String::new(),
+                other => other.as_str().to_string(),
+            }),
             "punctuation" => Some(self.punctuation.as_str().to_string()),
             "profile" => Some(self.profile.as_str().to_string()),
             "spacing" => Some(if self.spacing { "on" } else { "off" }.to_string()),
@@ -77,6 +159,14 @@ impl Config {
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
             "ask.command" => self.ask_command = value.to_string(),
+            "kanji" => {
+                self.kanji = if value.is_empty() {
+                    None
+                } else {
+                    Some(KanjiPreference::from_str(value)?)
+                }
+            }
+            "markedness" => self.markedness = MarkednessPolicy::from_str(value)?,
             "punctuation" => self.punctuation = Punctuation::from_str(value)?,
             "profile" => self.profile = Profile::from_str(value)?,
             "spacing" => {
@@ -94,7 +184,7 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, KEYS};
+    use super::{Config, KanjiPreference, MarkednessPolicy, KEYS};
     use crate::profile::Profile;
     use crate::symbols::Punctuation;
     use std::path::PathBuf;
@@ -114,6 +204,8 @@ mod tests {
         assert_eq!(config, Config::default());
         assert_eq!(config.punctuation, Punctuation::CommaPeriod);
         assert_eq!(config.profile, Profile::Kyu);
+        assert_eq!(config.kanji, None);
+        assert_eq!(config.markedness, MarkednessPolicy::Ignore);
         assert!(config.spacing);
     }
 
@@ -122,6 +214,8 @@ mod tests {
         let path = config_path("round-trip");
         let config = Config {
             ask_command: "llm --fast".to_string(),
+            kanji: Some(KanjiPreference::Balanced),
+            markedness: MarkednessPolicy::AvoidHigh,
             punctuation: Punctuation::Japanese,
             profile: Profile::Gendai,
             spacing: false,
@@ -148,6 +242,21 @@ mod tests {
     }
 
     #[test]
+    fn kanji_and_markedness_values_round_trip() {
+        let mut config = Config::default();
+        assert_eq!(config.get("kanji").as_deref(), Some(""));
+        assert_eq!(config.get("markedness").as_deref(), Some(""));
+        assert!(config.set("kanji", "balanced").is_ok());
+        assert_eq!(config.get("kanji").as_deref(), Some("balanced"));
+        assert!(config.set("markedness", "avoidHigh").is_ok());
+        assert_eq!(config.get("markedness").as_deref(), Some("avoidHigh"));
+        assert!(config.set("kanji", "").is_ok());
+        assert_eq!(config.kanji, None);
+        assert!(config.set("kanji", "unknown").is_err());
+        assert!(config.set("markedness", "unknown").is_err());
+    }
+
+    #[test]
     fn list_reports_every_key() {
         let config = Config::default();
         for key in KEYS {
@@ -160,6 +269,8 @@ mod tests {
         let path = config_path("c-api");
         let config = Config {
             ask_command: String::new(),
+            kanji: None,
+            markedness: MarkednessPolicy::Ignore,
             punctuation: Punctuation::Japanese,
             profile: Profile::Maruya,
             spacing: false,

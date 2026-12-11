@@ -56,3 +56,32 @@ fn cli_sets_gets_and_lists_config() {
 
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn cli_sets_kanji_and_markedness() {
+    let directory = data_dir("markedness");
+    for (key, value) in [("kanji", "balanced"), ("markedness", "avoidHigh")] {
+        let output = mnext(&directory, &["config", "set", key, value]);
+        assert!(output.status.success(), "{key}");
+        let output = mnext(&directory, &["config", "get", key]);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("{value}\n")
+        );
+    }
+
+    let saved = std::fs::read_to_string(directory.join("config.tsv")).expect("config.tsv");
+    assert!(saved.contains("kanji\tbalanced\n"), "{saved}");
+    assert!(saved.contains("markedness\tavoidHigh\n"), "{saved}");
+
+    assert!(!mnext(&directory, &["config", "set", "kanji", "unknown"])
+        .status
+        .success());
+    assert!(
+        !mnext(&directory, &["config", "set", "markedness", "unknown"])
+            .status
+            .success()
+    );
+
+    let _ = std::fs::remove_dir_all(&directory);
+}

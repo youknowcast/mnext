@@ -1,6 +1,8 @@
+use crate::markedness::Projection;
 use crate::profile::Profile;
 use crate::symbols;
 use crate::words::{self, UserWord};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
@@ -27,10 +29,17 @@ pub struct Lexicon {
     index_at: usize,
     string_at: usize,
     user: Vec<UserWord>,
+    projection: Projection,
 }
 
 impl Lexicon {
     pub fn load(path: &Path) -> io::Result<Self> {
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        let projection = Projection::load(directory);
+        Self::load_with(path, projection)
+    }
+
+    pub fn load_with(path: &Path, projection: Projection) -> io::Result<Self> {
         let bytes = fs::read(path)?;
         if bytes.len() < HEADER_SIZE {
             return Err(invalid("ヘッダが短い"));
@@ -59,6 +68,7 @@ impl Lexicon {
             index_at,
             string_at,
             user,
+            projection,
         })
     }
 
@@ -216,13 +226,23 @@ impl Lexicon {
         }
     }
 
-    pub fn surface(&self, index: usize, profile: Profile) -> &str {
+    pub fn raw_surface(&self, index: usize, profile: Profile) -> &str {
         let entry = self.entry(index);
         match profile {
             Profile::Gendai => entry.modern,
             Profile::Kyu => entry.kyu.unwrap_or(entry.modern),
             Profile::Maruya => entry.maruya.unwrap_or(entry.modern),
         }
+    }
+
+    pub fn surface(&self, index: usize, profile: Profile) -> Cow<'_, str> {
+        let entry = self.entry(index);
+        let modern = entry.modern;
+        let kyu = entry.kyu.unwrap_or(modern);
+        let maruya = entry.maruya.unwrap_or(modern);
+        let user_word = index >= self.entry_count;
+        self.projection
+            .surface(modern, kyu, maruya, profile, user_word)
     }
 }
 
@@ -240,4 +260,97 @@ fn read_u32(bytes: &[u8], at: usize) -> u32 {
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lexicon;
+    use crate::config::MarkednessPolicy;
+    use crate::markedness::{Level, Projection};
+    use crate::profile::Profile;
+    use std::path::{Path, PathBuf};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("mnext-lexicon-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("temp dir");
+        directory
+    }
+
+    fn write_forms(path: &Path) {
+        let modern = "気分";
+        let kyu = "氣分";
+        let reading = "きぶん";
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"MNXF");
+        for value in [1u32, 1, 1, 28, 60, 76] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let maruya = "";
+        for &(offset, length) in &[
+            (0u32, modern.len() as u16),
+            (modern.len() as u32, kyu.len() as u16),
+            (0u32, maruya.len() as u16),
+        ] {
+            bytes.extend_from_slice(&offset.to_le_bytes());
+            bytes.extend_from_slice(&length.to_le_bytes());
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&100u32.to_le_bytes());
+        for value in [12u32, reading.len() as u16 as u32, 0, 1] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(modern.as_bytes());
+        bytes.extend_from_slice(kyu.as_bytes());
+        bytes.extend_from_slice(reading.as_bytes());
+        std::fs::write(path, bytes).expect("forms.bin");
+    }
+
+    fn avoid_high() -> Projection {
+        let mut projection = Projection {
+            kanji: None,
+            markedness: MarkednessPolicy::AvoidHigh,
+            ..Projection::default()
+        };
+        projection.chars.insert('気', '氣');
+        projection.reverse.insert('氣', '気');
+        projection.char_levels.insert('気', Level::High);
+        projection
+    }
+
+    #[test]
+    fn load_with_applies_the_given_projection() {
+        let directory = temp_dir("load-with");
+        let path = directory.join("forms.bin");
+        write_forms(&path);
+        let lexicon = Lexicon::load_with(&path, avoid_high()).expect("forms.bin");
+        assert_eq!(lexicon.raw_surface(0, Profile::Kyu), "氣分");
+        assert_eq!(lexicon.surface(0, Profile::Kyu), "気分");
+        assert_eq!(lexicon.surface(0, Profile::Gendai), "気分");
+    }
+
+    #[test]
+    fn load_reads_the_projection_from_the_forms_directory() {
+        let directory = temp_dir("load");
+        let path = directory.join("forms.bin");
+        write_forms(&path);
+        std::fs::write(directory.join("config.tsv"), "markedness\tavoidHigh\n")
+            .expect("config.tsv");
+        std::fs::write(
+            directory.join("chars.tsv"),
+            "# char\tkyu\tmaruya\n気\t氣\t-\n",
+        )
+        .expect("chars.tsv");
+        std::fs::write(
+            directory.join("markedness.tsv"),
+            "# kind\tsurface\tlevel\tassociations\tstatus\tnote\nchar\t氣\thigh\t-\tprovisional\t-\n",
+        )
+        .expect("markedness.tsv");
+        let lexicon = Lexicon::load(&path).expect("forms.bin");
+        assert_eq!(lexicon.raw_surface(0, Profile::Kyu), "氣分");
+        assert_eq!(lexicon.surface(0, Profile::Kyu), "気分");
+    }
 }
