@@ -13,7 +13,11 @@ fn lexicon() -> &'static Lexicon {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
     LEXICON.get_or_init(|| {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
-        Lexicon::load(&directory.join("forms.bin")).expect("forms.bin")
+        Lexicon::load_with(
+            &directory.join("forms.bin"),
+            mnext::markedness::Projection::default(),
+        )
+        .expect("forms.bin")
     })
 }
 

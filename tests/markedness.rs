@@ -21,7 +21,10 @@ fn connection() -> &'static Connection {
 
 fn default_lexicon() -> &'static Lexicon {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
-    LEXICON.get_or_init(|| Lexicon::load(&data_directory().join("forms.bin")).expect("forms.bin"))
+    LEXICON.get_or_init(|| {
+        Lexicon::load_with(&data_directory().join("forms.bin"), Projection::default())
+            .expect("forms.bin")
+    })
 }
 
 fn temp_directory(name: &str) -> PathBuf {
