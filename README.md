@@ -126,19 +126,52 @@ $ ./target/debug/mnext conv koutarou
 
 登録語は辞書語より低いコストで変換に加わる。品詞は名詞一般（連接 ID 1851）。旧字旧仮名と丸谷式はビルドと同じ規則（`data/ortho.tsv` の語の表記と `data/chars.tsv` の字表、促音・拗音の大書き）で登録時に導く。規則で導けない字は現代表記のまま残す。
 
-Fcitx5 は起動時に `words.tsv` を読む。登録したあとはアドオンを読み直す。
+Fcitx5 は次に入力メソッドを `activate` したとき、`forms.bin`、`connection.bin`、`words.tsv`、`learning.tsv`、`config.tsv` の mtime とサイズを見る。変わっていればエンジンを読み直すので、登録したあと入力を離れて戻れば、再起動せずに次の変換から効く。
+
+## 書いている語を相談する
+
+`mnext ask` は、いま書いている語を外部のコマンドに渡し、返答が語単位なら `data/words.tsv` に反映する。規則の話なら自動適用せず、提案として残す。
 
 ```
-fcitx5 -d --replace
+./target/debug/mnext ask --text yosasau --command 'llm-cli'
 ```
+
+コマンドは `sh -c` で実行し、標準入力にプロンプトを流す。標準出力を回答として読む。`--command` を省くと `data/config.tsv` の `ask.command` を使う。
+
+```
+./target/debug/mnext config set ask.command 'llm-cli --model ...'
+```
+
+入力は次の順で決める。
+
+1. `--text`。ローマ字でもかなでもよい
+2. `--state <path>` があればその状態ファイル。なければ `$XDG_RUNTIME_DIR/mnext/state.tsv`。直近 600 秒に書かれたものだけ
+3. `wl-paste --primary`
+
+端末を開くと元のアプリがフォーカスを失い、Fcitx5 の reset で `state.tsv` が消えることがある。フォーカスが移る前にコピーしておき、`--state` で渡す。
+
+```
+state="$XDG_RUNTIME_DIR/mnext/state.tsv"
+cp "$state" /tmp/mnext-state.tsv
+./target/debug/mnext ask --state /tmp/mnext-state.tsv --command 'llm-cli'
+```
+
+状態ファイルは Fcitx5 のアドオンが変換のたびに書く。`buffer`、`reading`、現在の変換結果、文節ごとの 3 表記が入る。`XDG_RUNTIME_DIR` がないときは書かない。
+
+回答は行頭のキーで読む。`判定` は `OK`、`修正`、`保留` のいずれか。`修正` で `種類` が `語` か `語句` なら、内容を表示して `y/n` を聞き、`y` で `words.tsv` に足す。同じ読みと現代の表記があれば置き換える。足したあと、読み直した変換結果を 1 行表示する。
+
+`種類` が `規則` なら `local/proposals/<timestamp>.md` に入力、出力、回答、日時を保存する。`OK` なら「そのまま」、`保留` なら「保留」と表示して終わる。
+
+静的な前置きは `data/ask-prompt.txt` にある。丸谷式の原則、mnext の仕組み、回答の形式を書いてある。手元で変えてよい。
 
 
 ## 設定
 
-句読点、既定の表記プロファイル、和欧スペースは `data/config.tsv`（`MNNEXT_DATA` を設定していればその下）に保存する。`key<TAB>value` の 2 列で、キーは `punctuation`、`profile`、`spacing`。
+句読点、既定の表記プロファイル、和欧スペース、ask のコマンドは `data/config.tsv`（`MNNEXT_DATA` を設定していればその下）に保存する。`key<TAB>value` の 2 列で、キーは `ask.command`、`punctuation`、`profile`、`spacing`。
 
 | キー | 値 | 既定 |
 | --- | --- | --- |
+| `ask.command` | `sh -c` に渡すコマンド | 空（未設定） |
 | `punctuation` | `comma_period`（`，` `．`）/ `japanese`（`、` `。`） | `comma_period` |
 | `profile` | `gendai` / `kyu` / `maruya` | `kyu` |
 | `spacing` | `on` / `off` | `on` |
@@ -153,11 +186,7 @@ fcitx5 -d --replace
 
 句読点の設定は、仮名のバッファをそのまま確定するとき（Enter）に `,` `.` を全角へ写す対応に効く。`japanese` なら `、` `。`、`comma_period` なら `，` `．`。変換（Space）の候補は今まで通り `，` `．` と半角を出す。
 
-既定プロファイルは CLI と Fcitx5 の起動時に読む。CLI では `--profile` が優先。Fcitx5 はアドオンを読み直すまで反映しない。
-
-```
-fcitx5 -d --replace
-```
+既定プロファイルは CLI と Fcitx5 の起動時に読む。CLI では `--profile` が優先。Fcitx5 は次に `activate` したとき、設定ファイルが変わっていれば読み直す。
 
 Ctrl+Alt+1/2/3 の一時的な切り替えは今まで通りで、設定ファイルは書き換えない。`data/config.tsv` は `config set` が作るので版管理しない。
 
@@ -173,7 +202,7 @@ Ctrl+Alt+1/2/3 の一時的な切り替えは今まで通りで、設定ファ�
 ./target/debug/mnext config set spacing on
 ```
 
-`spacing` が `off` なら何も入れない。Fcitx5 はアドオンを読み直すまで反映しない。
+`spacing` が `off` なら何も入れない。Fcitx5 は次に `activate` したときに設定を読み直す。
 
 
 ## Fcitx5
@@ -278,9 +307,11 @@ cargo test --lib
 | `data/chars.tsv` | 新字体 298 組の旧字体 | 含める |
 | `data/costs.tsv` | 語単位のコスト上書き | 含める |
 | `data/symbols.tsv` | 記号の名前と候補 | 含める |
+| `data/ask-prompt.txt` | ask の静的な前置き | 含める |
 | `data/config.tsv` | 句読点、既定プロファイル、和欧スペース | 含めない（`config set`） |
 | `data/words.tsv` | 登録した語（読み、表記、旧字旧仮名、丸谷式） | 含めない（`word add`） |
 | `local/vocab.tsv` | 丸谷君2000 を種にした語彙表 | 含めない |
+| `local/proposals/` | ask が保存した規則の提案 | 含めない |
 
 出典と条件は [data/NOTICE.md](data/NOTICE.md)。`local/` は手元だけに置く。無くても `build/build.py` と `cargo test` は通る。
 

@@ -5,10 +5,11 @@ use std::str::FromStr;
 use crate::profile::Profile;
 use crate::symbols::Punctuation;
 
-pub const KEYS: [&str; 3] = ["punctuation", "profile", "spacing"];
+pub const KEYS: [&str; 4] = ["ask.command", "punctuation", "profile", "spacing"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
+    pub ask_command: String,
     pub punctuation: Punctuation,
     pub profile: Profile,
     pub spacing: bool,
@@ -17,6 +18,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            ask_command: String::new(),
             punctuation: Punctuation::CommaPeriod,
             profile: Profile::Kyu,
             spacing: true,
@@ -51,6 +53,9 @@ impl Config {
         let mut text = String::new();
         for key in KEYS {
             let value = self.get(key).expect("known key");
+            if value.is_empty() {
+                continue;
+            }
             text.push_str(key);
             text.push('\t');
             text.push_str(&value);
@@ -61,6 +66,7 @@ impl Config {
 
     pub fn get(&self, key: &str) -> Option<String> {
         match key {
+            "ask.command" => Some(self.ask_command.clone()),
             "punctuation" => Some(self.punctuation.as_str().to_string()),
             "profile" => Some(self.profile.as_str().to_string()),
             "spacing" => Some(if self.spacing { "on" } else { "off" }.to_string()),
@@ -70,6 +76,7 @@ impl Config {
 
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
+            "ask.command" => self.ask_command = value.to_string(),
             "punctuation" => self.punctuation = Punctuation::from_str(value)?,
             "profile" => self.profile = Profile::from_str(value)?,
             "spacing" => {
@@ -114,6 +121,7 @@ mod tests {
     fn save_and_load_round_trip() {
         let path = config_path("round-trip");
         let config = Config {
+            ask_command: "llm --fast".to_string(),
             punctuation: Punctuation::Japanese,
             profile: Profile::Gendai,
             spacing: false,
@@ -125,6 +133,8 @@ mod tests {
     #[test]
     fn set_rejects_unknown_keys_and_values() {
         let mut config = Config::default();
+        assert!(config.set("ask.command", "llm --fast").is_ok());
+        assert_eq!(config.get("ask.command").as_deref(), Some("llm --fast"));
         assert!(config.set("punctuation", "japanese").is_ok());
         assert!(config.set("profile", "gendai").is_ok());
         assert!(config.set("spacing", "off").is_ok());
@@ -149,6 +159,7 @@ mod tests {
     fn c_api_reads_the_saved_settings() {
         let path = config_path("c-api");
         let config = Config {
+            ask_command: String::new(),
             punctuation: Punctuation::Japanese,
             profile: Profile::Maruya,
             spacing: false,

@@ -1,8 +1,10 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mnext::analysis::analyze;
+use mnext::ask::{self, Kind, Verdict};
 use mnext::config::{Config, KEYS};
 use mnext::connection::Connection;
 use mnext::convert::{best_path, word_surface, NoContext, NoPreference, Scorer};
@@ -10,6 +12,7 @@ use mnext::lexicon::Lexicon;
 use mnext::orthography;
 use mnext::profile::Profile;
 use mnext::romaji;
+use mnext::state;
 use mnext::words;
 
 const USAGE: &str = "\
@@ -20,12 +23,16 @@ const USAGE: &str = "\
         mnext [--data DIR] word list
         mnext [--data DIR] config set KEY VALUE
         mnext [--data DIR] config get KEY
-        mnext [--data DIR] config list";
+        mnext [--data DIR] config list
+        mnext [--data DIR] [--profile gendai|kyu|maruya] [--text TEXT] [--state PATH] [--command CMD] ask";
 
 fn main() -> ExitCode {
     let mut explicit_profile: Option<Profile> = None;
     let mut directory: Option<PathBuf> = None;
     let mut plain = false;
+    let mut text: Option<String> = None;
+    let mut state_file: Option<PathBuf> = None;
+    let mut command: Option<String> = None;
     let mut mode = "conv".to_string();
     let mut arguments = std::env::args().skip(1);
     let mut positionals: Vec<String> = Vec::new();
@@ -43,8 +50,20 @@ fn main() -> ExitCode {
                 Some(value) => directory = Some(PathBuf::from(value)),
                 None => return fail("--data の値がない"),
             },
+            "--text" => match arguments.next() {
+                Some(value) => text = Some(value),
+                None => return fail("--text の値がない"),
+            },
+            "--state" => match arguments.next() {
+                Some(value) => state_file = Some(PathBuf::from(value)),
+                None => return fail("--state の値がない"),
+            },
+            "--command" => match arguments.next() {
+                Some(value) => command = Some(value),
+                None => return fail("--command の値がない"),
+            },
             "--plain" => plain = true,
-            "conv" | "cand" | "word" | "config" => mode = argument,
+            "conv" | "cand" | "word" | "config" | "ask" => mode = argument,
             other => positionals.push(other.to_string()),
         }
     }
@@ -52,6 +71,16 @@ fn main() -> ExitCode {
     let directory = directory.unwrap_or_else(default_data);
     let settings = Config::load(&directory.join("config.tsv"));
     let profile = explicit_profile.unwrap_or(settings.profile);
+
+    if mode == "ask" {
+        return run_ask(
+            text.as_deref(),
+            command.as_deref(),
+            explicit_profile,
+            state_file.as_deref(),
+            &directory,
+        );
+    }
 
     if mode == "word" {
         return run_word(&positionals, &directory);
@@ -181,6 +210,9 @@ fn run_config(arguments: &[String], directory: &Path) -> ExitCode {
             let config = Config::load(&path);
             for key in KEYS {
                 if let Some(value) = config.get(key) {
+                    if value.is_empty() {
+                        continue;
+                    }
                     emit(&format!("{key}\t{value}"));
                 }
             }
@@ -188,6 +220,239 @@ fn run_config(arguments: &[String], directory: &Path) -> ExitCode {
         }
         _ => fail("config の操作は set、get、list のいずれか"),
     }
+}
+
+fn run_ask(
+    text: Option<&str>,
+    command: Option<&str>,
+    explicit_profile: Option<Profile>,
+    state_file: Option<&Path>,
+    directory: &Path,
+) -> ExitCode {
+    let settings = Config::load(&directory.join("config.tsv"));
+    let command = match command.filter(|value| !value.trim().is_empty()) {
+        Some(value) => value.to_string(),
+        None if !settings.ask_command.trim().is_empty() => settings.ask_command.clone(),
+        None => {
+            eprintln!("ask.command が未設定です");
+            eprintln!("次のように設定してください:");
+            eprintln!(
+                "  mnext --data {} config set ask.command '<コマンド>'",
+                directory.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let (profile, input, output, segments) =
+        match ask_input(text, explicit_profile, state_file, &settings, directory) {
+            Ok(value) => value,
+            Err(message) => return fail(&message),
+        };
+
+    let preface = std::fs::read_to_string(directory.join("ask-prompt.txt")).unwrap_or_default();
+    let prompt = ask::build_prompt(&preface, profile, &input, &output, &segments);
+    let reply = match run_ask_command(&command, &prompt) {
+        Ok(value) => value,
+        Err(message) => return fail(&message),
+    };
+    let Some(answer) = ask::parse_answer(&reply) else {
+        eprintln!("回答を読めない:");
+        eprintln!("{reply}");
+        return ExitCode::FAILURE;
+    };
+
+    emit(&format!("入力: {input}"));
+    emit(&format!("mnext の出力: {output}"));
+    emit(&format!("判定: {}", verdict_label(answer.verdict)));
+    if !answer.target.is_empty() {
+        emit(&format!("対象: {}", answer.target));
+    }
+    if !answer.kyu.is_empty() || !answer.maruya.is_empty() {
+        emit(&format!(
+            "提案: 旧字旧仮名={} / 丸谷式={}",
+            answer.kyu, answer.maruya
+        ));
+    }
+    if !answer.reason.is_empty() {
+        emit(&format!("根拠: {}", answer.reason.join(" / ")));
+    }
+
+    match answer.verdict {
+        Verdict::Ok => {
+            emit("そのまま");
+            ExitCode::SUCCESS
+        }
+        Verdict::Hold => {
+            emit("保留");
+            ExitCode::SUCCESS
+        }
+        Verdict::Fix => match answer.kind {
+            Some(Kind::Rule) => {
+                let now = unix_seconds();
+                match ask::save_proposal(directory, &input, &output, &answer, now) {
+                    Ok(_) => {
+                        emit(&format!("local/proposals/{now}.md に保存した"));
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => fail(&format!("提案を書けない: {error}")),
+                }
+            }
+            Some(Kind::Word) | Some(Kind::Phrase) => {
+                if !confirm() {
+                    emit("反映しない");
+                    return ExitCode::SUCCESS;
+                }
+                if let Err(error) = ask::apply_word(directory, &answer) {
+                    return fail(&format!("words.tsv を書けない: {error}"));
+                }
+                match convert_with_segments(directory, &answer.reading, profile) {
+                    Ok((result, _)) => {
+                        emit(&format!("反映: {result}"));
+                        ExitCode::SUCCESS
+                    }
+                    Err(message) => fail(&message),
+                }
+            }
+            None => {
+                emit("種類がないため反映しない");
+                ExitCode::SUCCESS
+            }
+        },
+    }
+}
+
+fn ask_input(
+    text: Option<&str>,
+    explicit_profile: Option<Profile>,
+    state_file: Option<&Path>,
+    settings: &Config,
+    directory: &Path,
+) -> Result<(Profile, String, String, Vec<state::Segment>), String> {
+    if let Some(text) = text {
+        let profile = explicit_profile.unwrap_or(settings.profile);
+        let reading = romaji::to_kana(text);
+        let (output, segments) = convert_with_segments(directory, &reading, profile)?;
+        return Ok((profile, reading, output, segments));
+    }
+
+    let path = match state_file {
+        Some(path) => Some(path.to_path_buf()),
+        None => state::path(),
+    };
+    if let Some(path) = path {
+        if let Some(state) = state::State::load(&path) {
+            if state.is_fresh(unix_seconds()) {
+                let profile = explicit_profile.unwrap_or(state.profile);
+                let input = if state.reading.is_empty() {
+                    state.buffer.clone()
+                } else {
+                    state.reading.clone()
+                };
+                return Ok((profile, input, state.text.clone(), state.segments.clone()));
+            }
+        }
+    }
+
+    if let Some(text) = paste_primary() {
+        let profile = explicit_profile.unwrap_or(settings.profile);
+        let reading = romaji::to_kana(&text);
+        let (output, segments) = convert_with_segments(directory, &reading, profile)?;
+        return Ok((profile, reading, output, segments));
+    }
+
+    Err("入力がない。--text を渡すか、変換中の状態を作る".to_string())
+}
+
+fn paste_primary() -> Option<String> {
+    let output = std::process::Command::new("wl-paste")
+        .arg("--primary")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn convert_with_segments(
+    directory: &Path,
+    reading: &str,
+    profile: Profile,
+) -> Result<(String, Vec<state::Segment>), String> {
+    let lexicon = Lexicon::load(&directory.join("forms.bin"))
+        .map_err(|error| format!("forms.bin を読めない: {error}"))?;
+    let connection = Connection::load(&directory.join("connection.bin")).ok();
+    let scorer: &dyn Scorer = match &connection {
+        Some(value) => value,
+        None => &NoContext,
+    };
+    let Some(analysis) = analyze(&lexicon, reading, scorer, &NoPreference) else {
+        return Ok((String::new(), Vec::new()));
+    };
+    let output = analysis.text(&lexicon, profile);
+    let segments = (0..analysis.segment_count())
+        .map(|index| state::Segment {
+            reading: analysis.segment_reading(index).to_string(),
+            modern: analysis.surface(&lexicon, index, Profile::Gendai),
+            kyu: analysis.surface(&lexicon, index, Profile::Kyu),
+            maruya: analysis.surface(&lexicon, index, Profile::Maruya),
+        })
+        .collect();
+    Ok((output, segments))
+}
+
+fn run_ask_command(command: &str, prompt: &str) -> Result<String, String> {
+    let mut child = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|error| format!("ask.command を起動できない: {error}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(prompt.as_bytes())
+            .map_err(|error| format!("ask.command に書けない: {error}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("ask.command を待てない: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("ask.command が失敗した: {}", output.status));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn confirm() -> bool {
+    eprint!("words.tsv に反映しますか? [y/N]: ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err() {
+        return false;
+    }
+    matches!(line.trim(), "y" | "Y" | "yes" | "Yes")
+}
+
+fn verdict_label(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Ok => "OK",
+        Verdict::Fix => "修正",
+        Verdict::Hold => "保留",
+    }
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(0)
 }
 
 fn valid(value: &str) -> bool {
