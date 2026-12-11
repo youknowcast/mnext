@@ -309,7 +309,6 @@ cargo test --lib
 
 ## 資料
 
-- 設計: [docs/design/2026-12-02-mnext-design.md](docs/design/2026-12-02-mnext-design.md)
 - 証拠: `proto/model_probe.py`。語・字・活用型の 3 段モデルと、丸谷君2000 の字面置換を同じ入力で比べる
 - 証拠: `proto/collide.py`。活用形を展開し、読みが競合する箇所だけを出す
 - 証拠: `proto/mozc_probe.py`。連接コストの有無で分割がどう変わるかを比べる
