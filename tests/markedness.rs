@@ -90,6 +90,10 @@ fn avoid_high_reverts_the_high_character() {
     assert_eq!(convert(&lexicon, "rekishi", Profile::Kyu), "歷史");
     assert_eq!(convert(&lexicon, "omou", Profile::Kyu), "思ふ");
     assert_eq!(convert(&lexicon, "souiu", Profile::Kyu), "さういふ");
+    assert_eq!(
+        convert(&lexicon, "souiubenkai", Profile::Kyu),
+        "さういふ辯解"
+    );
 
     let words = candidate_words(&lexicon, "きかい");
     assert_eq!(&words[..2], ["機会", "機械"]);
