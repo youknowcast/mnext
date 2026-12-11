@@ -410,3 +410,56 @@ fn boundary_resize_clamps_at_the_edges() {
         (9, 12)
     );
 }
+
+#[test]
+fn desyou_becomes_desou_in_historical_profiles() {
+    let cases = [
+        ("iikibundesyou", "いい氣分でせう", "いい気分でせう"),
+        ("soudesyou", "さうでせう", "さうでせう"),
+        ("doudesyouka", "どうでせうか", "どうでせうか"),
+        ("nandesyou", "なんでせう", "なんでせう"),
+        ("desyoune", "でせうね", "でせうね"),
+        ("ikimasyou", "いきませう", "いきませう"),
+        ("sousimasyou", "さうしませう", "さうしませう"),
+        ("soudarou", "さうだらう", "さうだらう"),
+        ("soudattadesyou", "さうだつたでせう", "さうだつたでせう"),
+    ];
+    for (input, kyu, maruya) in cases {
+        assert_eq!(convert(input, Profile::Kyu), kyu, "{input}");
+        assert_eq!(convert(input, Profile::Maruya), maruya, "{input}");
+    }
+}
+
+#[test]
+fn desyou_keeps_the_modern_forms_in_gendai() {
+    let cases = [
+        ("iikibundesyou", "いい気分でしょう"),
+        ("soudesyou", "そうでしょう"),
+        ("doudesyouka", "どうでしょうか"),
+        ("nandesyou", "なんでしょう"),
+        ("desyoune", "でしょうね"),
+        ("ikimasyou", "いきましょう"),
+        ("sousimasyou", "そうしましょう"),
+        ("soudarou", "そうだろう"),
+        ("soudattadesyou", "そうだったでしょう"),
+    ];
+    for (input, gendai) in cases {
+        assert_eq!(convert(input, Profile::Gendai), gendai, "{input}");
+    }
+}
+
+#[test]
+fn syou_in_ordinary_words_keeps_its_kana() {
+    let cases = [
+        ("siyou", "使用", "使用"),
+        ("syoujou", "症狀", "症状"),
+        ("syougaku", "小學", "小学"),
+        ("syoukai", "紹介", "紹介"),
+        ("syouganai", "しようがない", "しようがない"),
+        ("desyouganai", "でせうがない", "でせうがない"),
+    ];
+    for (input, kyu, maruya) in cases {
+        assert_eq!(convert(input, Profile::Kyu), kyu, "{input}");
+        assert_eq!(convert(input, Profile::Maruya), maruya, "{input}");
+    }
+}
