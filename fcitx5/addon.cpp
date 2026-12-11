@@ -7,8 +7,13 @@
 #include <fcitx/surroundingtext.h>
 #include <fcitx/text.h>
 #include <fcitx/userinterface.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <memory>
 #include <string>
 
@@ -21,6 +26,7 @@ constexpr int kGendai = 1;
 constexpr int kMaruya = 2;
 
 constexpr const char *kProfileLabels[] = {"旧", "現", "丸"};
+constexpr const char *kProfileNames[] = {"kyu", "gendai", "maruya"};
 
 std::string auxText(int profile, bool eisu) {
     std::string text = kProfileLabels[profile];
@@ -71,18 +77,74 @@ std::string utf8Prefix(const std::string &value, size_t characters) {
     return value.substr(0, bytes);
 }
 
+struct FileStamp {
+    bool present = false;
+    long long size = 0;
+    long long modified = 0;
+};
+
+bool sameStamp(const FileStamp &left, const FileStamp &right) {
+    return left.present == right.present && left.size == right.size &&
+           left.modified == right.modified;
+}
+
+FileStamp stampOf(const std::string &path) {
+    struct stat info {};
+    if (::stat(path.c_str(), &info) != 0) {
+        return FileStamp{};
+    }
+    FileStamp stamp;
+    stamp.present = true;
+    stamp.size = static_cast<long long>(info.st_size);
+    stamp.modified = static_cast<long long>(info.st_mtim.tv_sec) * 1000000000LL +
+                     static_cast<long long>(info.st_mtim.tv_nsec);
+    return stamp;
+}
+
+struct DataStamp {
+    FileStamp forms;
+    FileStamp connection;
+    FileStamp words;
+    FileStamp learning;
+    FileStamp config;
+};
+
+bool sameStamp(const DataStamp &left, const DataStamp &right) {
+    return sameStamp(left.forms, right.forms) &&
+           sameStamp(left.connection, right.connection) &&
+           sameStamp(left.words, right.words) &&
+           sameStamp(left.learning, right.learning) &&
+           sameStamp(left.config, right.config);
+}
+
+DataStamp stampOfData(const std::string &base) {
+    return DataStamp{
+        stampOf(base + "/forms.bin"),  stampOf(base + "/connection.bin"),
+        stampOf(base + "/words.tsv"),  stampOf(base + "/learning.tsv"),
+        stampOf(base + "/config.tsv"),
+    };
+}
+
+std::string tabField(const std::string &value) {
+    std::string result = value;
+    for (char &character : result) {
+        if (character == '\t' || character == '\n' || character == '\r') {
+            character = ' ';
+        }
+    }
+    return result;
+}
+
 class MnextEngine : public fcitx::InputMethodEngineV2 {
 public:
     MnextEngine() {
         const char *configured = std::getenv("MNNEXT_DATA");
-        const std::string base = configured ? configured : MNNEXT_DEFAULT_DATA;
-        const std::string config = base + "/config.tsv";
-        profile_ = mnext_config_profile(config.c_str());
-        punctuation_ = mnext_config_punctuation(config.c_str());
-        spacing_ = mnext_config_spacing(config.c_str()) != 0;
-        engine_ = mnext_engine_new((base + "/forms.bin").c_str(),
-                                   (base + "/connection.bin").c_str(),
-                                   (base + "/learning.tsv").c_str());
+        base_ = configured ? configured : MNNEXT_DEFAULT_DATA;
+        loadSettings();
+        engine_ = mnext_engine_new((base_ + "/forms.bin").c_str(),
+                                   (base_ + "/connection.bin").c_str(),
+                                   (base_ + "/learning.tsv").c_str());
+        stamp_ = stampOfData(base_);
     }
 
     ~MnextEngine() override {
@@ -296,6 +358,9 @@ public:
 
     void activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) override {
         if (auto *ic = event.inputContext()) {
+            if (!analysis_ && buffer_.empty()) {
+                reload();
+            }
             update(ic);
         }
     }
@@ -529,10 +594,100 @@ private:
         return take(mnext_spacing(text.c_str(), before.c_str(), after.c_str()));
     }
 
+    void loadSettings() {
+        const std::string config = base_ + "/config.tsv";
+        profile_ = mnext_config_profile(config.c_str());
+        punctuation_ = mnext_config_punctuation(config.c_str());
+        spacing_ = mnext_config_spacing(config.c_str()) != 0;
+    }
+
+    void reload() {
+        const DataStamp stamp = stampOfData(base_);
+        if (sameStamp(stamp, stamp_)) {
+            return;
+        }
+        MnextEngineHandle *engine = mnext_engine_new(
+            (base_ + "/forms.bin").c_str(),
+            (base_ + "/connection.bin").c_str(),
+            (base_ + "/learning.tsv").c_str());
+        if (!engine) {
+            return;
+        }
+        if (engine_) {
+            mnext_engine_free(engine_);
+        }
+        engine_ = engine;
+        loadSettings();
+        stamp_ = stamp;
+    }
+
+    std::string stateDirectory() const {
+        const char *runtime = std::getenv("XDG_RUNTIME_DIR");
+        if (!runtime || !*runtime) {
+            return std::string();
+        }
+        std::string directory = std::string(runtime) + "/mnext";
+        ::mkdir(directory.c_str(), 0700);
+        return directory;
+    }
+
+    void removeState() const {
+        const std::string directory = stateDirectory();
+        if (directory.empty()) {
+            return;
+        }
+        std::remove((directory + "/state.tsv").c_str());
+    }
+
+    void writeState() {
+        const std::string directory = stateDirectory();
+        if (directory.empty()) {
+            return;
+        }
+        if (!analysis_) {
+            removeState();
+            return;
+        }
+        std::string text = "# mnext state 1\n";
+        text += "time\t" +
+                std::to_string(static_cast<long long>(std::time(nullptr))) + "\n";
+        text += "profile\t" + std::string(kProfileNames[profile_]) + "\n";
+        text += "eisu\t" + std::string(eisu_ ? "1" : "0") + "\n";
+        text += "buffer\t" + tabField(buffer_) + "\n";
+        text += "reading\t" + tabField(kana()) + "\n";
+        text += "text\t" + tabField(take(mnext_text(engine_, analysis_, profile_))) + "\n";
+        const int segments = mnext_segment_count(analysis_);
+        for (int index = 0; index < segments; index++) {
+            text += "segment";
+            text += "\t" + tabField(take(mnext_segment_reading(analysis_, index)));
+            text +=
+                "\t" + tabField(take(mnext_surface(engine_, analysis_, index, kGendai)));
+            text += "\t" + tabField(take(mnext_surface(engine_, analysis_, index, kKyu)));
+            text +=
+                "\t" + tabField(take(mnext_surface(engine_, analysis_, index, kMaruya)));
+            text += "\n";
+        }
+        const std::string path = directory + "/state.tsv";
+        const std::string temporary = path + ".tmp." + std::to_string(::getpid());
+        std::FILE *file = std::fopen(temporary.c_str(), "w");
+        if (!file) {
+            return;
+        }
+        const bool written =
+            std::fwrite(text.data(), 1, text.size(), file) == text.size();
+        std::fflush(file);
+        ::fsync(::fileno(file));
+        std::fclose(file);
+        if (!written || std::rename(temporary.c_str(), path.c_str()) != 0) {
+            std::remove(temporary.c_str());
+        }
+    }
+
     void clearAnalysis() {
         if (analysis_) {
             mnext_analysis_free(analysis_);
             analysis_ = nullptr;
+            removeState();
         }
     }
 
@@ -573,6 +728,7 @@ private:
             }
             ic->updatePreedit();
             ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+            writeState();
             return;
         }
         clearPredictions();
@@ -612,11 +768,14 @@ private:
             panel.setCandidateList(std::move(list));
         }
         ic->updatePreedit();
+        writeState();
     }
 
     MnextEngineHandle *engine_ = nullptr;
     MnextAnalysisHandle *analysis_ = nullptr;
     MnextPredictionHandle *predictions_ = nullptr;
+    std::string base_;
+    DataStamp stamp_;
     std::string buffer_;
     std::string lastReading_;
     std::string lastSurface_;
