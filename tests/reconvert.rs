@@ -18,7 +18,11 @@ fn data() -> &'static Data {
     DATA.get_or_init(|| {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
         Data {
-            lexicon: Lexicon::load(&directory.join("forms.bin")).expect("forms.bin"),
+            lexicon: Lexicon::load_with(
+                &directory.join("forms.bin"),
+                mnext::markedness::Projection::default(),
+            )
+            .expect("forms.bin"),
             connection: Connection::load(&directory.join("connection.bin"))
                 .expect("connection.bin"),
         }
