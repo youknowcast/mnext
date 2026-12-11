@@ -24,13 +24,14 @@ const USAGE: &str = "\
         mnext [--data DIR] config set KEY VALUE
         mnext [--data DIR] config get KEY
         mnext [--data DIR] config list
-        mnext [--data DIR] [--profile gendai|kyu|maruya] [--text TEXT] [--command CMD] ask";
+        mnext [--data DIR] [--profile gendai|kyu|maruya] [--text TEXT] [--state PATH] [--command CMD] ask";
 
 fn main() -> ExitCode {
     let mut explicit_profile: Option<Profile> = None;
     let mut directory: Option<PathBuf> = None;
     let mut plain = false;
     let mut text: Option<String> = None;
+    let mut state_file: Option<PathBuf> = None;
     let mut command: Option<String> = None;
     let mut mode = "conv".to_string();
     let mut arguments = std::env::args().skip(1);
@@ -53,6 +54,10 @@ fn main() -> ExitCode {
                 Some(value) => text = Some(value),
                 None => return fail("--text の値がない"),
             },
+            "--state" => match arguments.next() {
+                Some(value) => state_file = Some(PathBuf::from(value)),
+                None => return fail("--state の値がない"),
+            },
             "--command" => match arguments.next() {
                 Some(value) => command = Some(value),
                 None => return fail("--command の値がない"),
@@ -72,6 +77,7 @@ fn main() -> ExitCode {
             text.as_deref(),
             command.as_deref(),
             explicit_profile,
+            state_file.as_deref(),
             &directory,
         );
     }
@@ -220,6 +226,7 @@ fn run_ask(
     text: Option<&str>,
     command: Option<&str>,
     explicit_profile: Option<Profile>,
+    state_file: Option<&Path>,
     directory: &Path,
 ) -> ExitCode {
     let settings = Config::load(&directory.join("config.tsv"));
@@ -238,7 +245,7 @@ fn run_ask(
     };
 
     let (profile, input, output, segments) =
-        match ask_input(text, explicit_profile, &settings, directory) {
+        match ask_input(text, explicit_profile, state_file, &settings, directory) {
             Ok(value) => value,
             Err(message) => return fail(&message),
         };
@@ -318,6 +325,7 @@ fn run_ask(
 fn ask_input(
     text: Option<&str>,
     explicit_profile: Option<Profile>,
+    state_file: Option<&Path>,
     settings: &Config,
     directory: &Path,
 ) -> Result<(Profile, String, String, Vec<state::Segment>), String> {
@@ -328,7 +336,11 @@ fn ask_input(
         return Ok((profile, reading, output, segments));
     }
 
-    if let Some(path) = state::path() {
+    let path = match state_file {
+        Some(path) => Some(path.to_path_buf()),
+        None => state::path(),
+    };
+    if let Some(path) = path {
         if let Some(state) = state::State::load(&path) {
             if state.is_fresh(unix_seconds()) {
                 let profile = explicit_profile.unwrap_or(state.profile);

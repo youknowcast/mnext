@@ -2,6 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn temp_dir(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("mnext-ask-cli-{}-{name}", std::process::id()));
@@ -57,6 +58,47 @@ fn a_fake_command_answer_is_applied_to_words_tsv_with_y() {
 
     let words = fs::read_to_string(directory.join("words.tsv")).unwrap();
     assert!(words.contains("たろう\t太郎\t太郎\t太郎"), "{words}");
+
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn an_explicit_state_file_is_read() {
+    let directory = temp_dir("state");
+    fs::write(directory.join("forms.bin"), empty_forms()).unwrap();
+    let state = directory.join("snapshot.tsv");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::write(
+        &state,
+        format!(
+            "# mnext state 1\ntime\t{now}\nprofile\tgendai\neisu\t0\nbuffer\tyosasou\nreading\tよさそう\ntext\t良さそう\nsegment\tよさそう\t良さそう\t良ささう\t良ささう\n"
+        ),
+    )
+    .unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mnext"))
+        .arg("--data")
+        .arg(&directory)
+        .args(["--command", "cat >/dev/null; printf '判定: OK\\n'"])
+        .args(["--state", state.to_str().unwrap()])
+        .arg("ask")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("入力: よさそう"), "{stdout}");
+    assert!(stdout.contains("mnext の出力: 良さそう"), "{stdout}");
 
     fs::remove_dir_all(&directory).unwrap();
 }

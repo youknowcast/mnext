@@ -145,8 +145,16 @@ Fcitx5 は次に入力メソッドを `activate` したとき、`forms.bin`、`c
 入力は次の順で決める。
 
 1. `--text`。ローマ字でもかなでもよい
-2. `$XDG_RUNTIME_DIR/mnext/state.tsv`。直近 600 秒に書かれたものだけ
+2. `--state <path>` があればその状態ファイル。なければ `$XDG_RUNTIME_DIR/mnext/state.tsv`。直近 600 秒に書かれたものだけ
 3. `wl-paste --primary`
+
+端末を開くと元のアプリがフォーカスを失い、Fcitx5 の reset で `state.tsv` が消えることがある。フォーカスが移る前にコピーしておき、`--state` で渡す。
+
+```
+state="$XDG_RUNTIME_DIR/mnext/state.tsv"
+cp "$state" /tmp/mnext-state.tsv
+./target/debug/mnext ask --state /tmp/mnext-state.tsv --command 'llm-cli'
+```
 
 状態ファイルは Fcitx5 のアドオンが変換のたびに書く。`buffer`、`reading`、現在の変換結果、文節ごとの 3 表記が入る。`XDG_RUNTIME_DIR` がないときは書かない。
 
