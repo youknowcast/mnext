@@ -137,6 +137,13 @@ fn word_exception_beats_char_table() {
 }
 
 #[test]
+fn cost_override_keeps_a_word_from_splitting() {
+    assert_eq!(convert("siteki", Profile::Kyu), "指摘");
+    assert_eq!(convert("siteki", Profile::Maruya), "指摘");
+    assert_eq!(convert("sitekiga", Profile::Kyu), "指摘が");
+}
+
+#[test]
 fn sentence_needs_the_connection_matrix() {
     assert_eq!(
         convert("kyouhatoukyoudekaigigaaru", Profile::Kyu),
