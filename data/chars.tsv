@@ -1,5 +1,5 @@
 # 出典: new-village/joyo-kanji (Apache-2.0) の kanji.json を逆引きした。https://github.com/new-village/joyo-kanji
-# 変更: 逆引きして字形が変わらない組を除き、弁を追加した (Apache-2.0 §4(b))。
+# 変更: 逆引きして字形が変わらない組を除き、弁を追加した。拠と処の 2 組は舊字にしない (Apache-2.0 §4(b))。
 # ライセンス全文: data/LICENSE-apache-2.0.txt
 # char	kyu	maruya
 万	萬	-
@@ -25,7 +25,6 @@
 党	黨	-
 円	圓	-
 写	寫	-
-処	處	-
 剣	劍	-
 剤	劑	-
 剰	剩	-
@@ -114,7 +113,6 @@
 択	擇	-
 担	擔	-
 拝	拜	-
-拠	據	-
 拡	擴	-
 挙	擧	-
 挟	挾	-

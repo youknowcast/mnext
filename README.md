@@ -320,7 +320,7 @@ cargo test --lib
 | `data/forms.bin` | ビルド後の辞書 | 含めない（`build/build.py`） |
 | `data/connection.bin` | ビルド後の連接コスト | 含めない（`build/build.py`） |
 | `data/ortho.tsv` | 読み、見出し、品詞、旧字旧仮名、丸谷式 | 含める |
-| `data/chars.tsv` | 新字体 298 組の旧字体 | 含める |
+| `data/chars.tsv` | 新字体 296 組の旧字体（拠・処は新字のまま） | 含める |
 | `data/markedness.tsv` | 字と語の有標性の評価 | 含める |
 | `data/costs.tsv` | 語単位のコスト上書き | 含める |
 | `data/symbols.tsv` | 記号の名前と候補 | 含める |

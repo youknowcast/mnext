@@ -129,6 +129,14 @@ fn past_form_needs_no_context() {
 }
 
 #[test]
+fn kyu_keeps_kyo_and_syo_in_new_forms() {
+    assert_eq!(convert("konkyo", Profile::Kyu), "根拠");
+    assert_eq!(convert("syori", Profile::Kyu), "処理");
+    assert_eq!(convert("kyoten", Profile::Kyu), "拠點");
+    assert_eq!(convert("konkyo", Profile::Maruya), "根拠");
+}
+
+#[test]
 fn word_exception_beats_char_table() {
     assert_eq!(convert("hanabira", Profile::Kyu), "花瓣");
     assert_eq!(convert("hanabira", Profile::Maruya), "花弁");
