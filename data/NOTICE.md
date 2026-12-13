@@ -16,7 +16,7 @@ Google mozc の OSS 辞書と連接行列。`build/fetch.sh` で取得する。�
 
 ## data/chars.tsv
 
-新字体から旧字体への対応 298 組。字形が変わらない 62 組は除いた。new-village/joyo-kanji（Apache-2.0）の `kanji.json` を逆引きし、`弁` を追加した。原典は文化庁の常用漢字表。
+新字体から旧字体への対応 296 組。字形が変わらない 62 組は除いた。new-village/joyo-kanji（Apache-2.0）の `kanji.json` を逆引きし、`弁` を追加した。`拠` と `処` の 2 組は、舊字にせず新字のまま使ふ。原典は文化庁の常用漢字表。
 
 - 出典: https://github.com/new-village/joyo-kanji
 - 変更表示（Apache-2.0 §4(b)）: 上流の `kanji.json` を新字体から旧字体への対応に逆引きし、字形が変わらない組を除き、`弁` を追加した。
