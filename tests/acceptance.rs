@@ -19,7 +19,7 @@ fn data() -> &'static Data {
     DATA.get_or_init(|| {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
         Data {
-            lexicon: Lexicon::load_with(
+            lexicon: Lexicon::load_without_user_words(
                 &directory.join("forms.bin"),
                 mnext::markedness::Projection::default(),
             )

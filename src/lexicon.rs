@@ -36,10 +36,18 @@ impl Lexicon {
     pub fn load(path: &Path) -> io::Result<Self> {
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
         let projection = Projection::load(directory);
-        Self::load_with(path, projection)
+        Self::load_inner(path, projection, true)
     }
 
     pub fn load_with(path: &Path, projection: Projection) -> io::Result<Self> {
+        Self::load_inner(path, projection, true)
+    }
+
+    pub fn load_without_user_words(path: &Path, projection: Projection) -> io::Result<Self> {
+        Self::load_inner(path, projection, false)
+    }
+
+    fn load_inner(path: &Path, projection: Projection, user_words: bool) -> io::Result<Self> {
         let bytes = fs::read(path)?;
         if bytes.len() < HEADER_SIZE {
             return Err(invalid("ヘッダが短い"));
@@ -59,7 +67,11 @@ impl Lexicon {
             return Err(invalid("文字列の位置が範囲外"));
         }
         std::str::from_utf8(&bytes[string_at..]).map_err(|_| invalid("文字列が UTF-8 でない"))?;
-        let user = words::load(&path.with_file_name("words.tsv"));
+        let user = if user_words {
+            words::load(&path.with_file_name("words.tsv"))
+        } else {
+            Vec::new()
+        };
         Ok(Lexicon {
             bytes,
             entry_count,
