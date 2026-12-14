@@ -296,7 +296,9 @@ fcitx5 -d
 cargo test
 ```
 
-受入例 26 件。ローマ字から確定文字列までを通す。`data/forms.bin` と `data/connection.bin` が要る。
+受入例 33 件。ローマ字から確定文字列までを通す。`data/forms.bin` と `data/connection.bin` が要る。
+
+旧字旧仮名と丸谷式の導出は `tests/kyukana.rs` が見る。`tests/fixtures/kyukana.tsv` の表を読み、両プロファイルの変換を確かめる。
 
 部分確定と再変換は `tests/reconvert.rs` の 4 件で見る。
 
@@ -320,6 +322,10 @@ cargo test --lib
 | `data/forms.bin` | ビルド後の辞書 | 含めない（`build/build.py`） |
 | `data/connection.bin` | ビルド後の連接コスト | 含めない（`build/build.py`） |
 | `data/ortho.tsv` | 読み、見出し、品詞、旧字旧仮名、丸谷式 | 含める |
+| `data/stems.tsv` | 語幹と語句の表記 | 含める |
+| `data/lemmas.tsv` | かなだけの動詞・形容詞の表記 | 含める |
+| `data/ichidan.tsv` | 一段動詞の語幹末の表記 | 含める |
+| `data/jitai.tsv` | 語で決まる旧字体 | 含める |
 | `data/chars.tsv` | 新字体 296 組の旧字体（拠・処は新字のまま） | 含める |
 | `data/markedness.tsv` | 字と語の有標性の評価 | 含める |
 | `data/costs.tsv` | 語単位のコスト上書き | 含める |

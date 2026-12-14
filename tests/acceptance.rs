@@ -497,8 +497,12 @@ fn syou_in_ordinary_words_keeps_its_kana() {
         ("syoujou", "症狀", "症状"),
         ("syougaku", "小學", "小学"),
         ("syoukai", "紹介", "紹介"),
-        ("syouganai", "しようがない", "しようがない"),
-        ("desyouganai", "でせうがない", "でせうがない"),
+        ("syouganai", "しやうがない", "しようがない"),
+        (
+            "sinpaidesyouganai",
+            "心配でしやうがない",
+            "心配でしようがない",
+        ),
     ];
     for (input, kyu, maruya) in cases {
         assert_eq!(convert(input, Profile::Kyu), kyu, "{input}");
