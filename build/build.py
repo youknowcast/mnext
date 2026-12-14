@@ -31,6 +31,9 @@ WAGYO = {"基本形": ("う", "ふ"), "未然形": ("わ", "は"), "連用形": 
          "仮定形": ("え", "へ"), "命令ｅ": ("え", "へ"), "未然ウ接続": ("お", "は")}
 LEMMA_END = {"W5": "う", "I1": "る", "AJA": "い", "AJI": "い"}
 ICHIDAN_DEFAULT = {"え": "へ", "い": "い", "じ": "じ"}
+ONBIN_SOURCE = "動詞,自立,*,*,五段・ワ行促音便,基本形"
+ONBIN_TARGET = "動詞,自立,*,*,五段・ワ行ウ音便,連用タ接続,*"
+ONBIN_PAST = "助動詞,*,*,*,特殊・タ,基本形,た"
 
 ENDLEN = {
     "W5": {"基本形": 1, "未然形": 1, "連用形": 1, "連用タ接続": 1, "仮定形": 1, "命令ｅ": 1, "未然ウ接続": 1},
@@ -610,7 +613,28 @@ class Deriver:
                 result[key] = forms
                 hows["literary"] += 1
 
-    def run(self):
+    def onbin_entries(self, singles, result, connect):
+        target = next((i for i, n in self.pos.items() if n == ONBIN_TARGET), None)
+        past = next((i for i, n in self.pos.items() if n == ONBIN_PAST), None)
+        if target is None or past is None:
+            return []
+        out = []
+        seen = set()
+        for reading, lid, rid, cost, surface in singles:
+            if not self.pos[lid].startswith(ONBIN_SOURCE):
+                continue
+            key = (reading, lid, surface)
+            if key in seen:
+                continue
+            seen.add(key)
+            margin = connect(lid, past) - connect(target, past) - 1
+            if margin <= 0:
+                continue
+            kyu, maruya = (form[:-1] + "う" if form.endswith("ふ") else form for form in result[key])
+            out.append((reading, surface, kyu, maruya, lid, target, cost + margin))
+        return out
+
+    def run(self, connect=None):
         singles = [e for e in self.ents if e[1] == e[2]]
         inflecting = []
         others = []
@@ -685,6 +709,10 @@ class Deriver:
             else:
                 stats[("L" if left else "-") + ("R" if right else "-") + ("M" if middle else "")] += 1
             out.append((reading, surface, kyu, maruya, lid, rid, cost))
+        if connect is not None:
+            extra = self.onbin_entries(singles, result, connect)
+            stats["onbin-added"] = len(extra)
+            out.extend(extra)
         self.stats = stats
         self.hows = hows
         return out
@@ -817,7 +845,9 @@ def main():
     priced = [(r, l, rr, costs.get((r, s), c), s) for r, l, rr, c, s in ents]
     kyu_chars, maruya_chars = load_chars(DATA / "chars.tsv")
     deriver = Deriver(pos, priced, load_tables(local), kyu_chars, maruya_chars)
-    records = deriver.run()
+    size, values = load_connection(MOZC)
+    connect = lambda rid, lid: max(values[rid * size + lid], 0)
+    records = deriver.run(connect=connect)
 
     changed = sum(1 for row in records if row[2] != row[1] or row[3] != row[1])
     print(f"entries {len(records)}  changed {changed} ({changed / len(records):.1%})")
