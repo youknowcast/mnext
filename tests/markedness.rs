@@ -22,7 +22,7 @@ fn connection() -> &'static Connection {
 fn default_lexicon() -> &'static Lexicon {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
     LEXICON.get_or_init(|| {
-        Lexicon::load_with(&data_directory().join("forms.bin"), Projection::default())
+        Lexicon::load_without_user_words(&data_directory().join("forms.bin"), Projection::default())
             .expect("forms.bin")
     })
 }
@@ -45,7 +45,7 @@ fn projection(name: &str, config: &str) -> Projection {
 }
 
 fn variant(name: &str, config: &str) -> Lexicon {
-    Lexicon::load_with(
+    Lexicon::load_without_user_words(
         &data_directory().join("forms.bin"),
         projection(name, config),
     )

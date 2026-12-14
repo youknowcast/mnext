@@ -66,26 +66,7 @@ def kana_keys(by_surface):
         pos, kyu, maruya = values[0]
         if kyu:
             table[modern] = kyu
-    longest = max((len(key) for key in table), default=0)
-    return table, longest
-
-
-def substitute(text, table, longest):
-    if not table:
-        return text
-    output = []
-    position = 0
-    while position < len(text):
-        for size in range(min(longest, len(text) - position), 0, -1):
-            value = table.get(text[position : position + size])
-            if value is not None:
-                output.append(value)
-                position += size
-                break
-        else:
-            output.append(text[position])
-            position += 1
-    return "".join(output)
+    return table
 
 
 def lookup(table, key, pos):
@@ -126,8 +107,7 @@ def wago(text, pos):
 
 
 def derive(surface, pos, chars, kana):
-    table, longest = kana
-    text = substitute(surface, table, longest)
+    text = kana.get(surface, surface)
     if pos.startswith(WAGYO):
         text = wago(text, pos)
     text = "".join(chars.get(char, char) for char in text)
