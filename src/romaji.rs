@@ -219,8 +219,13 @@ pub fn to_kana(input: &str) -> String {
                     continue;
                 }
                 Some('n') => {
+                    let after = characters.get(position + 2).copied();
                     output.push('ん');
-                    position += 2;
+                    if after.is_some_and(|next| is_vowel(next) || next == 'y') {
+                        position += 1;
+                    } else {
+                        position += 2;
+                    }
                     continue;
                 }
                 Some('\'') => {

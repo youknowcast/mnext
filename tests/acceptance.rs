@@ -176,6 +176,12 @@ fn romaji_accepts_common_variants() {
     assert_eq!(romaji::to_kana("tyi"), "ちぃ");
     assert_eq!(romaji::to_kana("tye"), "ちぇ");
     assert_eq!(romaji::to_kana("tyekku"), "ちぇっく");
+    assert_eq!(romaji::to_kana("onna"), "おんな");
+    assert_eq!(romaji::to_kana("konna"), "こんな");
+    assert_eq!(romaji::to_kana("minna"), "みんな");
+    assert_eq!(romaji::to_kana("konnichi"), "こんにち");
+    assert_eq!(romaji::to_kana("konnyaku"), "こんにゃく");
+    assert_eq!(romaji::to_kana("shinbun"), "しんぶん");
     assert_eq!(romaji::to_kana("cya"), "ちゃ");
     assert_eq!(romaji::to_kana("dye"), "ぢぇ");
 }
