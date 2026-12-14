@@ -210,7 +210,7 @@ def main():
         print(f"  {label:8} + いる →  {' / '.join(names)}")
     print()
 
-    print(f"== 丸谷君2000 の字面置換（実効 {len(table)} 行）==")
+    print(f"== 既存の実装の字面置換（実効 {len(table)} 行）==")
     for text in ("金がいる", "そういう弁解は要らない", "言っている", "折っている"):
         print(f"  {text:14} →  {blind(text, table, maxlen)}")
     print()
