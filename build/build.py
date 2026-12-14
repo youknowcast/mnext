@@ -45,10 +45,24 @@ ENDLEN = {
 }
 
 
-def rows(path):
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line and not line.startswith("#"):
-            yield line.split("\t")
+def table_rows(path, widths, required, key, unique=True):
+    seen = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) not in widths:
+            expected = " か ".join(str(width) for width in widths)
+            raise SystemExit(f"{path.name}:{number}: 列数が {expected} でない: {line}")
+        for index, label in required.items():
+            if index < len(fields) and not fields[index]:
+                raise SystemExit(f"{path.name}:{number}: {label} が空: {line}")
+        if unique:
+            value = key(fields)
+            if value in seen:
+                raise SystemExit(f"{path.name}:{number}: 鍵が {seen[value]} 行目と重複: {line}")
+            seen[value] = number
+        yield fields
 
 
 def is_kana(c):
@@ -626,18 +640,21 @@ class Deriver:
         hows = collections.Counter()
         for reading, lid, rid, cost, surface in inflecting:
             base, kyu, maruya, how = self.single_word(reading, surface, lid)
-            result[(reading, lid, surface)] = (kyu, maruya)
-            how_of[(reading, lid, surface)] = how
+            key = (reading, lid, surface)
+            result[key] = (kyu, maruya)
+            how_of[key] = how
             hows[how] += 1
             if how != "held":
                 self.add_keys(reading, surface, lid, base)
         for reading, lid, rid, cost, surface in others:
             base, kyu, maruya, how = self.single_word(reading, surface, lid)
-            result[(reading, lid, surface)] = (kyu, maruya)
-            how_of[(reading, lid, surface)] = how
+            key = (reading, lid, surface)
+            result[key] = (kyu, maruya)
+            how_of[key] = how
             hows[how] += 1
         self.resolve_held(result, hows)
         self.literary(singles, result, how_of, hows)
+        del how_of
         index = collections.defaultdict(list)
         for (reading, lid, surface), (kyu, maruya) in result.items():
             index[(lid, surface)].append((reading, kyu, maruya))
@@ -690,7 +707,7 @@ class Deriver:
         return out
 
 
-def load_mozc(folder):
+def load_mozc(folder, costs):
     pos = {}
     for line in (folder / "id.def").read_text(encoding="utf-8").splitlines():
         identifier, _, name = line.partition(" ")
@@ -703,7 +720,7 @@ def load_mozc(folder):
                 f = line.rstrip("\n").split("\t")
                 if len(f) != 5 or not f[0] or not f[4]:
                     continue
-                ents.append((f[0], int(f[1]), int(f[2]), int(f[3]), f[4]))
+                ents.append((f[0], int(f[1]), int(f[2]), costs.get((f[0], f[4]), int(f[3])), f[4]))
     return pos, ents
 
 
@@ -719,7 +736,8 @@ def load_connection(folder):
 def load_chars(path):
     kyu = {}
     maruya = {}
-    for char, old, maru in rows(path):
+    rows = table_rows(path, (3,), {0: "字", 1: "旧字", 2: "丸谷式"}, lambda f: f[0])
+    for char, old, maru in rows:
         if old != "-":
             kyu[char] = old
         if maru != "-":
@@ -727,9 +745,10 @@ def load_chars(path):
     return kyu, maruya
 
 
-def exact_rows(path):
+def exact_rows(path, unique):
     out = []
-    for reading, modern, pos, kyu, maruya in rows(path):
+    rows = table_rows(path, (5,), {0: "読み", 1: "見出し"}, lambda f: (f[0], f[1], f[2]), unique)
+    for reading, modern, pos, kyu, maruya in rows:
         out.append((reading, modern, pos, None if kyu == "-" else kyu, None if maruya == "-" else maruya))
     return out
 
@@ -738,14 +757,21 @@ def load_tables(local):
     local_rows = []
     if local is not None:
         for name in ("vocab.tsv", "overrides.tsv"):
-            if (local / name).is_file():
-                local_rows.extend(exact_rows(local / name))
+            path = local / name
+            if path.is_file():
+                local_rows.extend(exact_rows(path, unique=False))
+    if local_rows:
+        print("local/ の語彙を使つた。配布物には含めないこと", file=sys.stderr)
     return {
-        "exact": exact_rows(DATA / "ortho.tsv"),
-        "lemmas": [tuple(r) for r in rows(DATA / "lemmas.tsv")],
-        "stems": [tuple(r) for r in rows(DATA / "stems.tsv")],
-        "ichidan": [tuple(r) for r in rows(DATA / "ichidan.tsv")],
-        "jitai": [tuple(r) for r in rows(DATA / "jitai.tsv")],
+        "exact": exact_rows(DATA / "ortho.tsv", unique=True),
+        "lemmas": [tuple(r) for r in table_rows(
+            DATA / "lemmas.tsv", (3, 4), {0: "読み", 1: "活用の型", 2: "旧かな", 3: "丸谷式"}, lambda f: (f[0], f[1]))],
+        "stems": [tuple(r) for r in table_rows(
+            DATA / "stems.tsv", (3,), {0: "読み", 1: "表記", 2: "旧かな"}, lambda f: (f[0], f[1]))],
+        "ichidan": [tuple(r) for r in table_rows(
+            DATA / "ichidan.tsv", (3,), {0: "語幹末", 1: "旧かな", 2: "原形の末尾"}, lambda f: (f[0], f[2]))],
+        "jitai": [tuple(r) for r in table_rows(
+            DATA / "jitai.tsv", (2,), {0: "見出し", 1: "旧字体"}, lambda f: f[0])],
         "local": local_rows,
     }
 
@@ -799,24 +825,23 @@ def write_forms(path, records):
     return len(data)
 
 
-def write_connection(path):
-    size, values = load_connection(MOZC)
+def write_connection(path, size, values):
+    if sys.byteorder != "little":
+        values = array.array("h", values)
+        values.byteswap()
     path.write_bytes(struct.pack("<4sI", b"MNXC", size) + values.tobytes())
-    return size
 
 
 def main():
     local = ROOT / "local"
     if not local.is_dir():
         local = None
-    else:
-        print("local/ の語彙を使つた。配布物には含めないこと", file=sys.stderr)
 
-    pos, ents = load_mozc(MOZC)
-    costs = {(r[0], r[1]): int(r[2]) for r in rows(DATA / "costs.tsv")}
-    priced = [(r, l, rr, costs.get((r, s), c), s) for r, l, rr, c, s in ents]
+    costs = {(f[0], f[1]): int(f[2]) for f in table_rows(
+        DATA / "costs.tsv", (3,), {0: "読み", 1: "見出し", 2: "コスト"}, lambda f: (f[0], f[1]))}
+    pos, ents = load_mozc(MOZC, costs)
     kyu_chars, maruya_chars = load_chars(DATA / "chars.tsv")
-    deriver = Deriver(pos, priced, load_tables(local), kyu_chars, maruya_chars)
+    deriver = Deriver(pos, ents, load_tables(local), kyu_chars, maruya_chars)
     records = deriver.run()
 
     changed = sum(1 for row in records if row[2] != row[1] or row[3] != row[1])
@@ -825,8 +850,14 @@ def main():
     size = write_forms(DATA / "forms.bin", records)
     print(f"forms.bin {size / 1048576:.1f} MiB")
 
-    size = write_connection(DATA / "connection.bin")
+    size, values = load_connection(MOZC)
+    write_connection(DATA / "connection.bin", size, values)
     print(f"connection.bin {size}x{size}")
+
+    conflicts = deriver.keys.conflicts
+    print(f"key conflicts {len(conflicts)}", file=sys.stderr)
+    for conflict in conflicts[:5]:
+        print(f"  {conflict}", file=sys.stderr)
     return 0
 
 

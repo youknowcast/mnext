@@ -12,7 +12,7 @@ python3 build/build.py   # data/forms.bin と data/connection.bin を作る
 cargo build
 ```
 
-`forms.bin` は 79 MiB、`connection.bin` は 14 MiB。リポジトリには含めない。
+`forms.bin` は 79 MiB、`connection.bin` は 14 MiB。リポジトリには含めない。ビルドには 1.6 GiB ほどのメモリを使う（実測）。
 
 ## 使い方
 
