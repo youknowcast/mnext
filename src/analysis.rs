@@ -1,4 +1,6 @@
-use crate::convert::{best_path, word_surface, NoPreference, Preference, Scorer, Segment, Word};
+use crate::convert::{
+    best_path_with_cost, word_surface, NoPreference, Preference, Scorer, Segment, Word,
+};
 use crate::lexicon::Lexicon;
 use crate::number;
 use crate::profile::Profile;
@@ -10,6 +12,7 @@ pub struct Analysis {
     pub candidates: Vec<Vec<Word>>,
     pub choices: Vec<usize>,
     pub current: usize,
+    pub cost: u32,
 }
 
 pub fn analyze(
@@ -18,7 +21,7 @@ pub fn analyze(
     scorer: &dyn Scorer,
     preference: &dyn Preference,
 ) -> Option<Analysis> {
-    let path = best_path(lexicon, reading, scorer, &NoPreference)?;
+    let (path, cost) = best_path_with_cost(lexicon, reading, scorer, &NoPreference)?;
     let candidates = (0..path.len())
         .map(|position| ordered_candidates(lexicon, reading, &path, position, scorer, preference))
         .collect();
@@ -29,7 +32,28 @@ pub fn analyze(
         candidates,
         choices,
         current: 0,
+        cost,
     })
+}
+
+pub fn analyze_input(
+    lexicon: &Lexicon,
+    input: &str,
+    scorer: &dyn Scorer,
+    preference: &dyn Preference,
+) -> Option<Analysis> {
+    let mut best: Option<Analysis> = None;
+    for reading in crate::romaji::to_kana_variants(input) {
+        if let Some(analysis) = analyze(lexicon, &reading, scorer, preference) {
+            if best
+                .as_ref()
+                .is_none_or(|current| analysis.cost < current.cost)
+            {
+                best = Some(analysis);
+            }
+        }
+    }
+    best
 }
 
 fn ordered_candidates(

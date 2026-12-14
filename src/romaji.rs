@@ -197,6 +197,20 @@ fn is_consonant(value: char) -> bool {
 }
 
 pub fn to_kana(input: &str) -> String {
+    to_kana_impl(input, true)
+}
+
+pub fn to_kana_variants(input: &str) -> Vec<String> {
+    let primary = to_kana_impl(input, true);
+    let alternative = to_kana_impl(input, false);
+    if alternative != primary {
+        vec![primary, alternative]
+    } else {
+        vec![primary]
+    }
+}
+
+fn to_kana_impl(input: &str, nn_split: bool) -> String {
     let characters: Vec<char> = input.chars().collect();
     let mut output = String::new();
     let mut position = 0;
@@ -221,7 +235,7 @@ pub fn to_kana(input: &str) -> String {
                 Some('n') => {
                     let after = characters.get(position + 2).copied();
                     output.push('ん');
-                    if after.is_some_and(|next| is_vowel(next) || next == 'y') {
+                    if nn_split && after.is_some_and(|next| is_vowel(next) || next == 'y') {
                         position += 1;
                     } else {
                         position += 2;
