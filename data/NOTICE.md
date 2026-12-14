@@ -22,15 +22,17 @@ Google mozc の OSS 辞書と連接行列。`build/fetch.sh` で取得する。�
 - 変更表示（Apache-2.0 §4(b)）: 上流の `kanji.json` を新字体から旧字体への対応に逆引きし、字形が変わらない組を除き、`弁` を追加した。
 - 条文全文: [data/LICENSE-apache-2.0.txt](LICENSE-apache-2.0.txt)
 
-## data/ortho.tsv, data/costs.tsv, data/symbols.tsv
+## data/ortho.tsv, data/stems.tsv, data/lemmas.tsv, data/ichidan.tsv, data/jitai.tsv, data/costs.tsv, data/symbols.tsv
 
-`ortho.tsv` は手で書いた例外、`costs.tsv` は語単位のコスト調整、`symbols.tsv` は記号の名前と候補の対応。いずれも手書きで、MIT ライセンス。
+`ortho.tsv` は手で書いた例外と語の表、`stems.tsv` は語幹と語句、`lemmas.tsv` はかなだけの活用語、`ichidan.tsv` は一段動詞の語幹末、`jitai.tsv` は字体が語で決まる字、`costs.tsv` は語単位のコスト調整、`symbols.tsv` は記号の名前と候補の対応。いずれも手書きで、MIT ライセンス。
 
 ## 丸谷式について
 
 本プログラムは丸谷君2000 を原典とするものではなく、作家・丸谷才一の記法に敬意を表した独自の IME を目指すものである。丸谷君2000 のデータもコードも含まない。特定の作者や関係者による公認ではない。
 
-`local/maruya2k.tsv` と `local/vocab.tsv` は手元の参考で、リポジトリにも配布物にも含めない（`.gitignore` で除外）。丸谷君2000 の著作権表示と Section 1 の条件に触れるため、これらは配布しない。`local/` が無くても、変換は規則と `data/ortho.tsv` の手書きの行だけで動き、受入例とテストは通る。
+字音（漢字の音）のかなは、旧字旧仮名では字音仮名遣いのまま、丸谷式では現代仮名遣いの大書きにする。例外は さう（相）と やう（様）だけ。丸谷才一「わたしの表記法について」による。
+
+`local/maruya2k.tsv` と `local/vocab.tsv` は手元の参考で、リポジトリにも配布物にも含めない（`.gitignore` で除外）。丸谷君2000 の著作権表示と Section 1 の条件に触れるため、これらは配布しない。`local/` が無くても、変換は規則と `data/` の手書きの表だけで動き、受入例とテストは通る。
 
 ## プロジェクトのライセンス
 

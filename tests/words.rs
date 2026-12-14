@@ -93,6 +93,38 @@ fn registered_words_use_the_existing_character_rules() {
 }
 
 #[test]
+fn registered_words_use_the_written_rows_and_big_kana() {
+    let directory = temp_dir("written-rows");
+    fs::write(directory.join("forms.bin"), empty_forms()).unwrap();
+    fs::write(
+        directory.join("ortho.tsv"),
+        "よ\t余\t名詞,代名詞\t余\t余\nじゃあ\tじゃあ\t\tぢゃあ\tぢゃあ\n",
+    )
+    .unwrap();
+    fs::write(directory.join("chars.tsv"), "余\t餘\t-\n弁\t辯\t-\n").unwrap();
+
+    let add = run(&directory, &["word", "add", "よ", "余"]);
+    assert!(add.status.success());
+    let kyu = run(&directory, &["--profile", "kyu", "--plain", "conv", "yo"]);
+    assert_eq!(first_line(&kyu), "余");
+
+    let add = run(&directory, &["word", "add", "じゃあ", "じゃあ"]);
+    assert!(add.status.success());
+    let kyu = run(&directory, &["--profile", "kyu", "--plain", "conv", "zyaa"]);
+    assert_eq!(first_line(&kyu), "ぢやあ");
+
+    let add = run(&directory, &["word", "add", "べんかい", "弁解"]);
+    assert!(add.status.success());
+    let kyu = run(
+        &directory,
+        &["--profile", "kyu", "--plain", "conv", "benkai"],
+    );
+    assert_eq!(first_line(&kyu), "辯解");
+
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn adding_the_same_pair_overwrites_it() {
     let directory = temp_dir("overwrite");
     fs::write(directory.join("forms.bin"), empty_forms()).unwrap();

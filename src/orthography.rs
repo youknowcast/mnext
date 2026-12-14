@@ -43,7 +43,7 @@ fn read_ortho(path: &Path) -> Ortho {
             continue;
         }
         let (reading, modern, pos) = (fields[0], fields[1], fields[2]);
-        let forms = (optional(fields[3], modern), optional(fields[4], modern));
+        let forms = (optional(fields[3]), optional(fields[4]));
         if reading == "*" {
             ortho.by_surface.entry(modern.to_string()).or_insert(forms);
         } else if pos.is_empty() || pos.starts_with("名詞") {
@@ -94,11 +94,11 @@ fn single(value: &str) -> Option<char> {
     Some(first)
 }
 
-fn optional(value: &str, modern: &str) -> Option<String> {
-    if value.is_empty() || value == "-" || value == modern {
+fn optional(value: &str) -> Option<String> {
+    if value.is_empty() || value == "-" {
         None
     } else {
-        Some(value.to_string())
+        Some(value.chars().map(big).collect())
     }
 }
 
@@ -140,9 +140,10 @@ mod tests {
 
     #[test]
     fn empty_and_dash_are_not_forms() {
-        assert_eq!(optional("-", "花"), None);
-        assert_eq!(optional("", "花"), None);
-        assert_eq!(optional("花", "花"), None);
-        assert_eq!(optional("花瓣", "花弁"), Some("花瓣".to_string()));
+        assert_eq!(optional("-"), None);
+        assert_eq!(optional(""), None);
+        assert_eq!(optional("花"), Some("花".to_string()));
+        assert_eq!(optional("花瓣"), Some("花瓣".to_string()));
+        assert_eq!(optional("きゃう"), Some("きやう".to_string()));
     }
 }
