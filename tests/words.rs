@@ -125,6 +125,32 @@ fn registered_words_use_the_written_rows_and_big_kana() {
 }
 
 #[test]
+fn registered_kanji_outside_the_character_table_stays_as_written() {
+    let directory = temp_dir("kanji-written");
+    fs::write(directory.join("forms.bin"), empty_forms()).unwrap();
+    let ortho = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/ortho.tsv");
+    fs::copy(ortho, directory.join("ortho.tsv")).unwrap();
+
+    let add = run(&directory, &["word", "add", "きょう", "京"]);
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+
+    let kyu = run(&directory, &["--profile", "kyu", "--plain", "conv", "kyou"]);
+    assert_eq!(first_line(&kyu), "京");
+
+    let maruya = run(
+        &directory,
+        &["--profile", "maruya", "--plain", "conv", "kyou"],
+    );
+    assert_eq!(first_line(&maruya), "京");
+
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn adding_the_same_pair_overwrites_it() {
     let directory = temp_dir("overwrite");
     fs::write(directory.join("forms.bin"), empty_forms()).unwrap();
