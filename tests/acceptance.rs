@@ -138,6 +138,29 @@ fn homophones_keep_their_own_spelling() {
 }
 
 #[test]
+fn ambiguous_kana_lemmas_leave_other_words_alone() {
+    let kuidaore = candidates("kuidaore", Profile::Kyu);
+    assert!(kuidaore.contains(&"食いだおれ→食ひだふれ".to_string()));
+    assert!(!kuidaore
+        .iter()
+        .any(|candidate| candidate.contains("食ひだをれ")));
+
+    let tudureori = candidates("tudureori", Profile::Kyu);
+    assert!(tudureori.contains(&"つづれおり→つづれおり".to_string()));
+    assert!(!tudureori.contains(&"つづれおり→つづれをり".to_string()));
+
+    let orosisoba = candidates("orosisoba", Profile::Kyu);
+    assert!(!orosisoba
+        .iter()
+        .any(|candidate| candidate.contains("をらしそば")));
+
+    let sueru = candidates("sueru", Profile::Kyu);
+    assert!(sueru.contains(&"すえる→すえる".to_string()));
+    assert!(sueru.contains(&"据える→据ゑる".to_string()));
+    assert!(!sueru.iter().any(|candidate| candidate.ends_with("→すゑる")));
+}
+
+#[test]
 fn past_form_needs_no_context() {
     assert_eq!(
         convert("heyanihakaregaita", Profile::Kyu),
