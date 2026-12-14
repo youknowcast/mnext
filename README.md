@@ -2,7 +2,7 @@
 
 旧字旧仮名と丸谷式で書くための IME。第一の対象は Linux の Fcitx5。
 
-丸谷式は、作家・丸谷才一の記法に敬意を表した独自の実装である。丸谷君2000（https://www7b.biglobe.ne.jp/~w3c/ksmiracle/Kokugo/IME/Maruya.html）を原典とするものではなく、そのデータもコードも含まない。特定の作者や関係者による公認ではない。
+丸谷式は、作家・丸谷才一の記法に敬意を表した独自の実装である。既存の実装を原典とするものではなく、そのデータもコードも含まない。特定の作者や関係者による公認ではない。
 
 ## ビルド
 
@@ -336,7 +336,7 @@ cargo test --lib
 | `build/mozc.sha256` | mozc 辞書の照合ハッシュ | 含める |
 | `data/config.tsv` | 句読点、既定プロファイル、漢字と有標性の方針、和欧スペース | 含めない（`config set`） |
 | `data/words.tsv` | 登録した語（読み、表記、旧字旧仮名、丸谷式） | 含めない（`word add`） |
-| `local/vocab.tsv` | 丸谷君2000 を種にした語彙表 | 含めない |
+| `local/vocab.tsv` | 既存の実装を種にした語彙表 | 含めない |
 | `local/markedness.tsv` | 有標性の手元の上書き（`data/markedness.tsv` と同じ形式） | 含めない |
 | `local/proposals/` | ask が保存した規則の提案 | 含めない |
 
@@ -348,6 +348,6 @@ cargo test --lib
 
 ## 資料
 
-- 証拠: `proto/model_probe.py`。語・字・活用型の 3 段モデルと、丸谷君2000 の字面置換を同じ入力で比べる
+- 証拠: `proto/model_probe.py`。語・字・活用型の 3 段モデルと、既存の実装の字面置換を同じ入力で比べる
 - 証拠: `proto/collide.py`。活用形を展開し、読みが競合する箇所だけを出す
 - 証拠: `proto/mozc_probe.py`。連接コストの有無で分割がどう変わるかを比べる
