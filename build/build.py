@@ -58,6 +58,45 @@ def is_kana(character):
     return "\u3041" <= character <= "\u3096"
 
 
+def substitute(text, table, longest):
+    if not table:
+        return text
+    output = []
+    position = 0
+    while position < len(text):
+        for size in range(min(longest, len(text) - position), 0, -1):
+            value = table.get(text[position : position + size])
+            if value is not None:
+                output.append(value)
+                position += size
+                break
+        else:
+            output.append(text[position])
+            position += 1
+    return "".join(output)
+
+
+def wago_keys(positions):
+    table = {}
+    for path in sorted(MOZC.glob("dictionary*.txt")):
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                fields = line.rstrip("\n").split("\t")
+                if len(fields) != 5:
+                    continue
+                _, lid, _, _, surface = fields
+                if not surface or all(is_kana(character) for character in surface):
+                    continue
+                position = positions.get(int(lid), "")
+                if not position.startswith(WAGYO):
+                    continue
+                old = wago(surface, position)
+                if old != surface:
+                    table[surface] = old
+    longest = max((len(key) for key in table), default=0)
+    return table, longest
+
+
 def kana_keys(by_surface):
     table = {}
     for modern, values in by_surface.items():
@@ -106,8 +145,9 @@ def wago(text, pos):
     return text
 
 
-def derive(surface, pos, chars, kana):
+def derive(surface, pos, chars, kana, wago_table):
     text = kana.get(surface, surface)
+    text = substitute(text, *wago_table)
     if pos.startswith(WAGYO):
         text = wago(text, pos)
     text = "".join(chars.get(char, char) for char in text)
@@ -115,14 +155,14 @@ def derive(surface, pos, chars, kana):
 
 
 def old_forms(surface, reading, pos, tables):
-    by_key, by_surface, kyu_chars, maruya_chars, kana = tables
+    by_key, by_surface, kyu_chars, maruya_chars, kana, wago_table = tables
     kyu, maruya = lookup(by_key, (reading, surface), pos)
     if kyu is None and maruya is None:
         kyu, maruya = lookup(by_surface, surface, pos)
     if kyu is None:
-        kyu = derive(surface, pos, kyu_chars, kana)
+        kyu = derive(surface, pos, kyu_chars, kana, wago_table)
     if maruya is None:
-        maruya = derive(surface, pos, maruya_chars, kana)
+        maruya = derive(surface, pos, maruya_chars, kana, wago_table)
     return kyu, maruya
 
 
@@ -237,9 +277,9 @@ def write_connection(path):
 
 def main():
     ortho = load_ortho()
-    tables = (*ortho, *load_chars(), kana_keys(ortho[1]))
-    costs = load_costs()
     positions = load_pos()
+    tables = (*ortho, *load_chars(), kana_keys(ortho[1]), wago_keys(positions))
+    costs = load_costs()
 
     records = list(entries(tables, costs, positions))
     changed = sum(1 for row in records if row[2] != row[1] or row[3] != row[1])

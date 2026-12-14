@@ -95,6 +95,16 @@ fn kanji_follow_the_profile() {
 }
 
 #[test]
+fn wago_forms_inside_compounds() {
+    assert_eq!(convert("onegaisimasu", Profile::Kyu), "お願ひします");
+    assert_eq!(convert("onegai", Profile::Kyu), "お願ひ");
+    assert_eq!(convert("otsukai", Profile::Kyu), "お使ひ");
+    assert_eq!(convert("okaimono", Profile::Kyu), "お買ひ物");
+    assert_eq!(convert("negaigoto", Profile::Kyu), "願ひ事");
+    assert_eq!(convert("itadaiteiru", Profile::Kyu), "いただいてゐる");
+}
+
+#[test]
 fn verb_forms_come_from_rules_and_words() {
     assert_eq!(convert("iou", Profile::Kyu), "言はう");
     assert!(candidates("iu", Profile::Kyu).contains(&"言う→言ふ".to_string()));
