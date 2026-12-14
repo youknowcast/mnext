@@ -495,7 +495,7 @@ class Deriver:
             row = self.kana_lemma.get((stem + "い", k))
             if row is not None:
                 if row[1] != row[0]:
-                    self.alt = surface
+                    self.alt = row[1][:-1] + last
                 return row[0][:-1] + last, "gozai-lemma"
             if self.held(stem):
                 return surface, "gozai-held"
