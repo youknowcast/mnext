@@ -95,6 +95,13 @@ fn kanji_follow_the_profile() {
 }
 
 #[test]
+fn henshuu_prefers_the_old_word_form_in_kyu() {
+    assert_eq!(convert("hensyuu", Profile::Kyu), "編輯");
+    assert_eq!(convert("hensyuu", Profile::Maruya), "編集");
+    assert_eq!(convert("hensyuu", Profile::Gendai), "編集");
+}
+
+#[test]
 fn wago_forms_inside_compounds() {
     assert_eq!(convert("onegaisimasu", Profile::Kyu), "お願ひします");
     assert_eq!(convert("onegai", Profile::Kyu), "お願ひ");
