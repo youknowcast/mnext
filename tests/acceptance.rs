@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use mnext::analysis::{analyze, Analysis};
+use mnext::analysis::{analyze, analyze_input, Analysis};
 use mnext::connection::Connection;
 use mnext::convert::{best_path, word_surface, NoPreference};
 use mnext::learning::Learning;
@@ -99,6 +99,25 @@ fn henshuu_prefers_the_old_word_form_in_kyu() {
     assert_eq!(convert("hensyuu", Profile::Kyu), "編輯");
     assert_eq!(convert("hensyuu", Profile::Maruya), "編集");
     assert_eq!(convert("hensyuu", Profile::Gendai), "編集");
+}
+
+#[test]
+fn ambiguous_nn_uses_the_best_analysis() {
+    assert_eq!(romaji::to_kana_variants("hanni"), vec!["はんに", "はんい"]);
+    assert_eq!(
+        romaji::to_kana_variants("konnichi"),
+        vec!["こんにち", "こんいち"]
+    );
+    let data = data();
+    for (input, expected) in [("hanni", "範圍"), ("konnichi", "今日"), ("onna", "女")] {
+        let analysis =
+            analyze_input(&data.lexicon, input, &data.connection, &NoPreference).expect(input);
+        assert_eq!(
+            analysis.text(&data.lexicon, Profile::Kyu),
+            expected,
+            "{input}"
+        );
+    }
 }
 
 #[test]

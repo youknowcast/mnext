@@ -110,6 +110,15 @@ pub fn best_path(
     scorer: &dyn Scorer,
     preference: &dyn Preference,
 ) -> Option<Vec<Segment>> {
+    best_path_with_cost(lexicon, reading, scorer, preference).map(|(path, _)| path)
+}
+
+pub fn best_path_with_cost(
+    lexicon: &Lexicon,
+    reading: &str,
+    scorer: &dyn Scorer,
+    preference: &dyn Preference,
+) -> Option<(Vec<Segment>, u32)> {
     search(lexicon, reading, scorer, preference, false)
         .or_else(|| search(lexicon, reading, scorer, preference, true))
 }
@@ -120,7 +129,7 @@ fn search(
     scorer: &dyn Scorer,
     preference: &dyn Preference,
     with_unknown: bool,
-) -> Option<Vec<Segment>> {
+) -> Option<(Vec<Segment>, u32)> {
     let mut nodes: Vec<Node> = Vec::new();
     let mut by_begin: Vec<Vec<usize>> = vec![Vec::new(); reading.len() + 1];
 
@@ -211,7 +220,7 @@ fn search(
         }
     }
 
-    let (_, last) = terminal?;
+    let (cost, last) = terminal?;
     let mut path = Vec::new();
     let mut cursor = Some(last);
     while let Some(index) = cursor {
@@ -219,5 +228,5 @@ fn search(
         cursor = from[index];
     }
     path.reverse();
-    Some(path)
+    Some((path, cost))
 }

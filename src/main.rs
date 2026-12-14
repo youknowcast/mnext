@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mnext::analysis::analyze;
+use mnext::analysis::{analyze, analyze_input};
 use mnext::ask::{self, Kind, Verdict};
 use mnext::config::{Config, KEYS};
 use mnext::connection::Connection;
@@ -112,7 +112,9 @@ fn main() -> ExitCode {
         None => &NoContext,
     };
 
-    let reading = romaji::to_kana(&input);
+    let reading = analyze_input(&lexicon, &input, scorer, &NoPreference)
+        .map(|analysis| analysis.reading)
+        .unwrap_or_else(|| romaji::to_kana(&input));
     if mode == "cand" {
         show_candidates(&lexicon, &reading, profile, scorer)
     } else {
