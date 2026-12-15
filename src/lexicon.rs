@@ -264,8 +264,21 @@ impl Lexicon {
         }
     }
 
-    pub fn has_base_reading(&self, reading: &str) -> bool {
-        self.find(reading).is_some() || self.user.iter().any(|word| word.reading == reading)
+    pub fn is_learned_index(&self, index: usize) -> bool {
+        index >= self.entry_count + self.user.len()
+    }
+
+    pub fn has_word(&self, reading: &str, modern: &str) -> bool {
+        if let Some((first, count)) = self.find(reading) {
+            for index in first..first + count {
+                if self.entry(index).modern == modern {
+                    return true;
+                }
+            }
+        }
+        self.user
+            .iter()
+            .any(|word| word.reading == reading && word.modern == modern)
     }
 
     pub fn add_learned(&mut self, reading: &str, modern: &str) {

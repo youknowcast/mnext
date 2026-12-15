@@ -3,8 +3,9 @@
 use crate::analysis::{analyze, analyze_input, analyze_single, Analysis, KanaStyle};
 use crate::config::Config;
 use crate::connection::Connection;
+use crate::convert::Word;
 use crate::eisu;
-use crate::learning::Learning;
+use crate::learning::{self, Learning};
 use crate::lexicon::Lexicon;
 use crate::predict;
 use crate::profile::Profile;
@@ -68,16 +69,22 @@ pub extern "C" fn mnext_engine_new(
     else {
         return null_mut();
     };
-    let (Ok(lexicon), Ok(connection)) = (
+    let (Ok(mut lexicon), Ok(connection)) = (
         Lexicon::load(Path::new(&forms)),
         Connection::load(Path::new(&connection)),
     ) else {
         return null_mut();
     };
+    let learning = Learning::load(learning.into());
+    for (reading, modern) in learning.pairs() {
+        if learning::qualifies(&lexicon, reading, modern) {
+            lexicon.add_learned(reading, modern);
+        }
+    }
     Box::into_raw(Box::new(Engine {
         lexicon,
         connection,
-        learning: Learning::load(learning.into()),
+        learning,
     }))
 }
 
@@ -534,19 +541,40 @@ pub unsafe extern "C" fn mnext_text(
 }
 
 fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
-    let mut pairs = Vec::new();
+    let mut pairs: Vec<(String, String, bool)> = Vec::new();
     for position in 0..analysis.segment_count().min(last.saturating_add(1)) {
+        let Some(word) = analysis.word(position) else {
+            continue;
+        };
         let Some(modern) = analysis.candidate_modern(&engine.lexicon, position) else {
             continue;
         };
         let segment = &analysis.segments[position];
-        pairs.push((
-            analysis.reading[segment.begin..segment.end].to_string(),
-            modern,
-        ));
+        let reading = analysis.reading[segment.begin..segment.end].to_string();
+        match word {
+            Word::Hiragana | Word::Katakana => {
+                if learning::qualifies(&engine.lexicon, &reading, &modern) {
+                    pairs.push((reading, modern, true));
+                }
+            }
+            Word::Known(index) => {
+                let record = if engine.lexicon.is_learned_index(index) {
+                    true
+                } else {
+                    !learning::is_read_as_kana(&reading, &modern)
+                };
+                if record {
+                    pairs.push((reading, modern, false));
+                }
+            }
+            _ => pairs.push((reading, modern, false)),
+        }
     }
-    for (reading, modern) in pairs {
+    for (reading, modern, add_word) in pairs {
         engine.learning.record(&reading, &modern);
+        if add_word {
+            engine.lexicon.add_learned(&reading, &modern);
+        }
     }
 }
 

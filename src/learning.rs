@@ -1,4 +1,6 @@
 use crate::convert::Preference;
+use crate::lexicon::Lexicon;
+use crate::unknown;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -40,6 +42,12 @@ impl Learning {
         }
     }
 
+    pub fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.counts
+            .keys()
+            .map(|(reading, modern)| (reading.as_str(), modern.as_str()))
+    }
+
     pub fn record(&mut self, reading: &str, modern: &str) {
         *self
             .counts
@@ -59,6 +67,19 @@ impl Learning {
         }
         let _ = fs::write(path, text);
     }
+}
+
+pub fn qualifies(lexicon: &Lexicon, reading: &str, modern: &str) -> bool {
+    let characters: Vec<char> = reading.chars().collect();
+    characters.len() >= 2
+        && characters.iter().all(|&value| unknown::is_kana(value))
+        && modern.chars().all(unknown::is_kana)
+        && (modern == unknown::hiragana(reading) || modern == unknown::surface(reading))
+        && !lexicon.has_word(reading, modern)
+}
+
+pub fn is_read_as_kana(reading: &str, modern: &str) -> bool {
+    modern == unknown::hiragana(reading) || modern == unknown::surface(reading)
 }
 
 impl Preference for Learning {
