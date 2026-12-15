@@ -196,86 +196,55 @@ fn is_consonant(value: char) -> bool {
     value.is_ascii_alphabetic() && !is_vowel(value)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NnSite {
-    pub anchor: usize,
-    pub primary: bool,
-    primary_tail: &'static str,
-    alternate_tail: &'static str,
+pub struct Reading {
+    input: String,
+    pub text: String,
+    pub vowels: Vec<bool>,
+    pub tails: Vec<usize>,
 }
 
-impl NnSite {
-    pub fn current_tail(&self) -> &'static str {
-        if self.primary {
-            self.primary_tail
-        } else {
-            self.alternate_tail
+impl Reading {
+    pub fn new(input: &str, vowels: Vec<bool>) -> Reading {
+        let (text, tails) = to_kana_with(input, &vowels);
+        let vowels = (0..tails.len())
+            .map(|site| vowels.get(site) == Some(&true))
+            .collect();
+        Reading {
+            input: input.to_string(),
+            text,
+            vowels,
+            tails,
         }
     }
 
-    pub fn other_tail(&self) -> &'static str {
-        if self.primary {
-            self.alternate_tail
-        } else {
-            self.primary_tail
+    pub fn kana(text: &str) -> Reading {
+        Reading {
+            input: String::new(),
+            text: text.to_string(),
+            vowels: Vec::new(),
+            tails: Vec::new(),
         }
     }
-}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReadingState {
-    pub reading: String,
-    pub sites: Vec<NnSite>,
-}
+    pub fn with(&self, vowels: Vec<bool>) -> Reading {
+        Reading::new(&self.input, vowels)
+    }
 
-impl ReadingState {
-    pub fn toggle(&self, index: usize) -> Option<ReadingState> {
-        let site = self.sites.get(index)?;
-        let current_tail = site.current_tail();
-        let other_tail = site.other_tail();
-        let tail_begin = site.anchor + 'ん'.len_utf8();
-        let tail_end = tail_begin + current_tail.len();
-        if self.reading.get(tail_begin..tail_end) != Some(current_tail) {
-            return None;
-        }
-        let mut reading = String::with_capacity(
-            self.reading.len() + other_tail.len().saturating_sub(current_tail.len()),
-        );
-        reading.push_str(&self.reading[..tail_begin]);
-        reading.push_str(other_tail);
-        reading.push_str(&self.reading[tail_end..]);
-
-        let shift = other_tail.len() as isize - current_tail.len() as isize;
-        let mut sites = self.sites.clone();
-        for (position, value) in sites.iter_mut().enumerate() {
-            if position == index {
-                value.primary = !value.primary;
-            } else if value.anchor > site.anchor {
-                value.anchor = (value.anchor as isize + shift) as usize;
-            }
-        }
-        Some(ReadingState { reading, sites })
+    pub fn flipped(&self, site: usize) -> Reading {
+        let mut vowels = self.vowels.clone();
+        vowels[site] = !vowels[site];
+        self.with(vowels)
     }
 }
 
 pub fn to_kana(input: &str) -> String {
-    to_kana_state(input, &[]).reading
+    to_kana_with(input, &[]).0
 }
 
-pub fn to_kana_variants(input: &str) -> Vec<String> {
-    let primary = to_kana_state(input, &[]);
-    let alternative = to_kana_state(input, &vec![false; primary.sites.len()]);
-    if alternative.reading != primary.reading {
-        vec![primary.reading, alternative.reading]
-    } else {
-        vec![primary.reading]
-    }
-}
-
-pub fn to_kana_state(input: &str, choices: &[bool]) -> ReadingState {
+fn to_kana_with(input: &str, vowels: &[bool]) -> (String, Vec<usize>) {
+    let mut tails = Vec::new();
     let characters: Vec<char> = input.chars().collect();
     let mut output = String::new();
-    let mut sites: Vec<NnSite> = Vec::new();
     let mut position = 0;
 
     while position < characters.len() {
@@ -296,29 +265,18 @@ pub fn to_kana_state(input: &str, choices: &[bool]) -> ReadingState {
                     continue;
                 }
                 Some('n') => {
-                    let after = characters.get(position + 2).copied();
-                    let following = characters.get(position + 3).copied();
-                    if let Some((primary_tail, alternate_tail)) =
-                        after.and_then(|value| nn_tails(value, following))
-                    {
-                        let primary = choices.get(sites.len()).copied().unwrap_or(true);
-                        let anchor = output.len();
-                        output.push('ん');
-                        sites.push(NnSite {
-                            anchor,
-                            primary,
-                            primary_tail,
-                            alternate_tail,
-                        });
-                        if primary {
-                            position += 1;
-                        } else {
-                            position += 2;
-                        }
-                        continue;
-                    }
                     output.push('ん');
-                    position += 2;
+                    let ambiguous = match characters[position + 2..] {
+                        [vowel, ..] if is_vowel(vowel) => true,
+                        ['y', 'a' | 'u' | 'o', ..] => true,
+                        _ => false,
+                    };
+                    let site = tails.len();
+                    if ambiguous {
+                        tails.push(output.len());
+                    }
+                    let split = ambiguous && vowels.get(site) != Some(&true);
+                    position += if split { 1 } else { 2 };
                     continue;
                 }
                 Some('\'') => {
@@ -355,22 +313,5 @@ pub fn to_kana_state(input: &str, choices: &[bool]) -> ReadingState {
         position += taken;
     }
 
-    ReadingState {
-        reading: output,
-        sites,
-    }
-}
-
-fn nn_tails(after: char, following: Option<char>) -> Option<(&'static str, &'static str)> {
-    match (after, following) {
-        ('a', _) => Some(("な", "あ")),
-        ('i', _) => Some(("に", "い")),
-        ('u', _) => Some(("ぬ", "う")),
-        ('e', _) => Some(("ね", "え")),
-        ('o', _) => Some(("の", "お")),
-        ('y', Some('a')) => Some(("にゃ", "や")),
-        ('y', Some('u')) => Some(("にゅ", "ゆ")),
-        ('y', Some('o')) => Some(("にょ", "よ")),
-        _ => None,
-    }
+    (output, tails)
 }

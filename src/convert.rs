@@ -73,124 +73,6 @@ struct Node {
     cost: u32,
 }
 
-pub struct SuffixTable {
-    best: Vec<Vec<(Segment, u32)>>,
-}
-
-impl SuffixTable {
-    #[allow(clippy::needless_range_loop)]
-    pub fn build(
-        lexicon: &Lexicon,
-        reading: &str,
-        scorer: &dyn Scorer,
-        preference: &dyn Preference,
-    ) -> SuffixTable {
-        let mut nodes: Vec<Node> = Vec::new();
-        let mut starts: Vec<Vec<usize>> = vec![Vec::new(); reading.len() + 1];
-        for begin in 0..reading.len() {
-            if !reading.is_char_boundary(begin) {
-                continue;
-            }
-            for (end, entry) in lexicon.matches(reading, begin) {
-                let value = lexicon.entry(entry);
-                let bonus = preference.bonus_at(reading, begin, end, value.modern);
-                starts[begin].push(nodes.len());
-                nodes.push(Node {
-                    segment: Segment {
-                        word: Word::known(entry),
-                        begin,
-                        end,
-                        lid: value.lid,
-                        rid: value.rid,
-                    },
-                    cost: value.cost.saturating_sub(bonus),
-                });
-            }
-        }
-        for begin in 0..reading.len() {
-            if reading.is_char_boundary(begin) && starts[begin].is_empty() {
-                let mut end = begin;
-                if let Some(limit) = literal_end(reading, begin) {
-                    end = limit;
-                } else {
-                    while end < reading.len() {
-                        end += reading[end..].chars().next().map_or(1, char::len_utf8);
-                        if end < reading.len()
-                            && (!starts[end].is_empty() || literal_start(&reading[end..]))
-                        {
-                            break;
-                        }
-                    }
-                }
-                starts[begin].push(nodes.len());
-                nodes.push(Node {
-                    segment: Segment {
-                        word: Word::Katakana,
-                        begin,
-                        end,
-                        lid: unknown::GENERAL_NOUN_LID,
-                        rid: unknown::GENERAL_NOUN_RID,
-                    },
-                    cost: reading[begin..end].chars().count() as u32 * unknown::COST_PER_CHAR,
-                });
-            }
-        }
-
-        let mut best_from: Vec<Option<u32>> = vec![None; nodes.len()];
-        for begin in (0..reading.len()).rev() {
-            for index in starts[begin].clone() {
-                let node = nodes[index];
-                let suffix = if node.segment.end == reading.len() {
-                    Some(scorer.finish(Some(node.segment)))
-                } else {
-                    let mut lowest: Option<u32> = None;
-                    for following in starts[node.segment.end].clone() {
-                        let Some(following_best) = best_from[following] else {
-                            continue;
-                        };
-                        let cost = scorer.connect(Some(node.segment), nodes[following].segment)
-                            + following_best;
-                        if lowest.is_none_or(|value| cost < value) {
-                            lowest = Some(cost);
-                        }
-                    }
-                    lowest
-                };
-                best_from[index] = suffix.map(|value| node.cost.saturating_add(value));
-            }
-        }
-
-        let mut best: Vec<Vec<(Segment, u32)>> = vec![Vec::new(); reading.len() + 1];
-        for begin in 0..reading.len() {
-            for index in starts[begin].clone() {
-                if let Some(value) = best_from[index] {
-                    best[begin].push((nodes[index].segment, value));
-                }
-            }
-        }
-        SuffixTable { best }
-    }
-
-    pub fn cost(
-        &self,
-        left: Segment,
-        begin: usize,
-        scorer: &dyn Scorer,
-        reading_len: usize,
-    ) -> Option<u32> {
-        if begin == reading_len {
-            return Some(scorer.finish(Some(left)));
-        }
-        self.best
-            .get(begin)?
-            .iter()
-            .fold(None, |lowest, (segment, value)| {
-                let cost = scorer.connect(Some(left), *segment) + value;
-                Some(lowest.map_or(cost, |current: u32| current.min(cost)))
-            })
-    }
-}
-
 pub fn word_surface(lexicon: &Lexicon, word: Word, reading: &str, profile: Profile) -> String {
     match word {
         Word::Known(index) => lexicon.surface(index, profile).to_string(),
@@ -251,64 +133,84 @@ pub fn best_path_with_cost(
     scorer: &dyn Scorer,
     preference: &dyn Preference,
 ) -> Option<(Vec<Segment>, u32)> {
-    best_path_range_with_cost(lexicon, reading, 0, reading.len(), scorer, preference, None)
+    best_path_after(lexicon, reading, None, scorer, preference)
 }
 
-pub fn best_path_range_with_cost(
+pub fn best_path_after(
     lexicon: &Lexicon,
     reading: &str,
-    range_begin: usize,
-    range_end: usize,
+    left: Option<Segment>,
     scorer: &dyn Scorer,
     preference: &dyn Preference,
-    left: Option<Segment>,
 ) -> Option<(Vec<Segment>, u32)> {
-    search(
-        lexicon,
-        reading,
-        range_begin,
-        range_end,
-        scorer,
-        preference,
-        left,
-        false,
-    )
-    .or_else(|| {
-        search(
-            lexicon,
-            reading,
-            range_begin,
-            range_end,
-            scorer,
-            preference,
-            left,
-            true,
-        )
+    let start = left.map_or(0, |segment| segment.end);
+    if left.is_some() && start == reading.len() {
+        return Some((Vec::new(), scorer.finish(left)));
+    }
+    [false, true].into_iter().find_map(|with_unknown| {
+        let (nodes, by_begin) = lattice(lexicon, reading, start, preference, with_unknown);
+        search(&nodes, &by_begin, left, start, reading.len(), scorer)
     })
 }
 
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn search(
+pub struct Tails {
+    nodes: Vec<Node>,
+    by_begin: Vec<Vec<usize>>,
+    best: Vec<u32>,
+}
+
+impl Tails {
+    pub fn new(lexicon: &Lexicon, reading: &str, scorer: &dyn Scorer) -> Tails {
+        let (nodes, by_begin) = lattice(lexicon, reading, 0, &NoPreference, true);
+        let best = vec![u32::MAX; nodes.len()];
+        let mut tails = Tails {
+            nodes,
+            by_begin,
+            best,
+        };
+        for index in (0..reading.len())
+            .rev()
+            .flat_map(|begin| tails.by_begin[begin].clone())
+        {
+            let node = tails.nodes[index];
+            tails.best[index] = node.cost.saturating_add(tails.after(node.segment, scorer));
+        }
+        tails
+    }
+
+    pub fn after(&self, left: Segment, scorer: &dyn Scorer) -> u32 {
+        if left.end + 1 == self.by_begin.len() {
+            return scorer.finish(Some(left));
+        }
+        self.by_begin[left.end]
+            .iter()
+            .map(|&index| {
+                self.best[index]
+                    .saturating_add(scorer.connect(Some(left), self.nodes[index].segment))
+            })
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+}
+
+type Lattice = (Vec<Node>, Vec<Vec<usize>>);
+
+#[allow(clippy::needless_range_loop)]
+fn lattice(
     lexicon: &Lexicon,
     reading: &str,
-    range_begin: usize,
-    range_end: usize,
-    scorer: &dyn Scorer,
+    start: usize,
     preference: &dyn Preference,
-    left: Option<Segment>,
     with_unknown: bool,
-) -> Option<(Vec<Segment>, u32)> {
+) -> Lattice {
     let mut nodes: Vec<Node> = Vec::new();
     let mut by_begin: Vec<Vec<usize>> = vec![Vec::new(); reading.len() + 1];
 
-    for begin in range_begin..range_end {
+    for begin in start..reading.len() {
         if !reading.is_char_boundary(begin) {
             continue;
         }
         for (end, entry) in lexicon.matches(reading, begin) {
-            if end > range_end {
-                continue;
-            }
             let value = lexicon.entry(entry);
             let bonus = preference.bonus_at(reading, begin, end, value.modern);
             by_begin[begin].push(nodes.len());
@@ -326,17 +228,17 @@ fn search(
     }
 
     if with_unknown {
-        for begin in range_begin..range_end {
+        for begin in start..reading.len() {
             if !reading.is_char_boundary(begin) || !by_begin[begin].is_empty() {
                 continue;
             }
             let mut end = begin;
             if let Some(limit) = literal_end(reading, begin) {
-                end = limit.min(range_end);
+                end = limit;
             } else {
-                while end < range_end {
+                while end < reading.len() {
                     end += reading[end..].chars().next().map_or(1, char::len_utf8);
-                    if end < range_end
+                    if end < reading.len()
                         && (!by_begin[end].is_empty() || literal_start(&reading[end..]))
                     {
                         break;
@@ -357,14 +259,25 @@ fn search(
         }
     }
 
+    (nodes, by_begin)
+}
+
+fn search(
+    nodes: &[Node],
+    by_begin: &[Vec<usize>],
+    left: Option<Segment>,
+    start: usize,
+    length: usize,
+    scorer: &dyn Scorer,
+) -> Option<(Vec<Segment>, u32)> {
     let mut best: Vec<u32> = vec![u32::MAX; nodes.len()];
     let mut from: Vec<Option<usize>> = vec![None; nodes.len()];
-    let mut by_end: Vec<Vec<usize>> = vec![Vec::new(); reading.len() + 1];
+    let mut by_end: Vec<Vec<usize>> = vec![Vec::new(); length + 1];
 
-    for begin in range_begin..=range_end {
+    for begin in start..=length {
         for index in by_begin[begin].clone() {
             let node = nodes[index];
-            if begin == range_begin {
+            if begin == start {
                 best[index] = node.cost + scorer.connect(left, node.segment);
             } else {
                 for previous in by_end[begin].clone() {
@@ -384,15 +297,11 @@ fn search(
     }
 
     let mut terminal: Option<(u32, usize)> = None;
-    for index in by_end[range_end].clone() {
+    for index in by_end[length].clone() {
         let cost = best[index] + scorer.finish(Some(nodes[index].segment));
         if terminal.is_none_or(|(lowest, _)| cost < lowest) {
             terminal = Some((cost, index));
         }
-    }
-
-    if range_begin == range_end {
-        return Some((Vec::new(), scorer.finish(left)));
     }
 
     let (cost, last) = terminal?;

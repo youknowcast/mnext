@@ -1,21 +1,15 @@
 use crate::convert::{
-    best_path_range_with_cost, best_path_with_cost, word_modern, word_surface, NoPreference,
-    Preference, Scorer, Segment, SuffixTable, Word,
+    best_path_after, best_path_with_cost, word_modern, word_surface, Preference, Scorer, Segment,
+    Tails, Word,
 };
 use crate::lexicon::Lexicon;
 use crate::number;
 use crate::profile::Profile;
-use crate::romaji::ReadingState;
+use crate::romaji::Reading;
 use crate::symbols;
 use crate::unknown;
-use std::collections::HashMap;
-use std::rc::Rc;
 
-#[derive(Clone)]
-struct CandidateDetail {
-    target: Rc<ReadingState>,
-    end: usize,
-}
+const OTHER_READING_LIMIT: u32 = 3_000;
 
 pub struct Analysis {
     pub reading: String,
@@ -24,8 +18,15 @@ pub struct Analysis {
     pub choices: Vec<usize>,
     pub current: usize,
     pub cost: u32,
-    sites: Vec<crate::romaji::NnSite>,
-    details: Vec<Vec<CandidateDetail>>,
+    state: Reading,
+    origins: Vec<Vec<Origin>>,
+}
+
+#[derive(Clone)]
+struct Origin {
+    reading: String,
+    segment: Segment,
+    vowels: Vec<bool>,
 }
 
 pub fn analyze(
@@ -34,95 +35,7 @@ pub fn analyze(
     scorer: &dyn Scorer,
     preference: &dyn Preference,
 ) -> Option<Analysis> {
-    analyze_state(
-        lexicon,
-        ReadingState {
-            reading: reading.to_string(),
-            sites: Vec::new(),
-        },
-        scorer,
-        preference,
-    )
-}
-
-fn analyze_state(
-    lexicon: &Lexicon,
-    state: ReadingState,
-    scorer: &dyn Scorer,
-    preference: &dyn Preference,
-) -> Option<Analysis> {
-    let (path, cost) = best_path_with_cost(lexicon, &state.reading, scorer, &NoPreference)?;
-    let base = Rc::new(state);
-    let sets: Vec<CandidateSet> = (0..path.len())
-        .map(|position| {
-            candidates_for(
-                lexicon, &base, &path, position, scorer, preference, cost, false,
-            )
-        })
-        .collect();
-    let candidates = sets.iter().map(|set| set.words.clone()).collect();
-    let details = sets.into_iter().map(|set| set.details).collect();
-    let choices = vec![0; path.len()];
-    Some(Analysis {
-        reading: base.reading.clone(),
-        segments: path,
-        candidates,
-        choices,
-        current: 0,
-        cost,
-        sites: base.sites.clone(),
-        details,
-    })
-}
-
-pub fn selected_reading(
-    lexicon: &Lexicon,
-    input: &str,
-    scorer: &dyn Scorer,
-    preference: &dyn Preference,
-) -> Option<ReadingState> {
-    let mut state = crate::romaji::to_kana_state(input, &[]);
-    for index in 0..state.sites.len() {
-        let anchor = state.sites[index].anchor;
-        let limited = SitePreference {
-            inner: preference,
-            anchor,
-        };
-        let Some((_, current)) = best_path_with_cost(lexicon, &state.reading, scorer, &limited)
-        else {
-            continue;
-        };
-        let Some(candidate) = state.toggle(index) else {
-            continue;
-        };
-        let Some((_, flipped)) = best_path_with_cost(lexicon, &candidate.reading, scorer, &limited)
-        else {
-            continue;
-        };
-        if flipped < current {
-            state = candidate;
-        }
-    }
-    Some(state)
-}
-
-struct SitePreference<'a> {
-    inner: &'a dyn Preference,
-    anchor: usize,
-}
-
-impl Preference for SitePreference<'_> {
-    fn bonus(&self, reading: &str, modern: &str) -> u32 {
-        self.inner.bonus(reading, modern)
-    }
-
-    fn bonus_at(&self, reading: &str, begin: usize, end: usize, modern: &str) -> u32 {
-        if begin <= self.anchor && self.anchor + 'ん'.len_utf8() <= end {
-            self.inner.bonus(&reading[begin..end], modern)
-        } else {
-            0
-        }
-    }
+    analyze_reading(lexicon, Reading::kana(reading), scorer, preference)
 }
 
 pub fn analyze_input(
@@ -131,8 +44,85 @@ pub fn analyze_input(
     scorer: &dyn Scorer,
     preference: &dyn Preference,
 ) -> Option<Analysis> {
-    let state = selected_reading(lexicon, input, scorer, preference)?;
-    analyze_state(lexicon, state, scorer, preference)
+    let reading = resolve(lexicon, input, scorer, preference);
+    analyze_reading(lexicon, reading, scorer, preference)
+}
+
+fn analyze_reading(
+    lexicon: &Lexicon,
+    state: Reading,
+    scorer: &dyn Scorer,
+    preference: &dyn Preference,
+) -> Option<Analysis> {
+    let near = Near {
+        preference,
+        tails: &state.tails,
+    };
+    let (segments, cost) = best_path_with_cost(lexicon, &state.text, scorer, &near)?;
+    let mut analysis = Analysis {
+        reading: state.text.clone(),
+        segments,
+        candidates: Vec::new(),
+        choices: Vec::new(),
+        current: 0,
+        cost,
+        state,
+        origins: Vec::new(),
+    };
+    analysis.fill(lexicon, scorer, preference);
+    Some(analysis)
+}
+
+pub fn resolve(
+    lexicon: &Lexicon,
+    input: &str,
+    scorer: &dyn Scorer,
+    preference: &dyn Preference,
+) -> Reading {
+    let cost = |reading: &Reading| {
+        let near = Near {
+            preference,
+            tails: &reading.tails,
+        };
+        best_path_with_cost(lexicon, &reading.text, scorer, &near)
+            .map_or(u32::MAX, |(_, cost)| cost)
+    };
+    let mut reading = Reading::new(input, Vec::new());
+    let mut lowest = cost(&reading);
+    for site in 0..reading.tails.len() {
+        let other = reading.flipped(site);
+        let value = cost(&other);
+        if value < lowest {
+            (reading, lowest) = (other, value);
+        }
+    }
+    reading
+}
+
+struct Near<'a> {
+    preference: &'a dyn Preference,
+    tails: &'a [usize],
+}
+
+impl Preference for Near<'_> {
+    fn bonus(&self, _reading: &str, _modern: &str) -> u32 {
+        0
+    }
+
+    fn bonus_at(&self, reading: &str, begin: usize, end: usize, modern: &str) -> u32 {
+        let span = &reading[begin..end];
+        let near = self.tails.iter().any(|&tail| {
+            begin < tail && tail <= end
+                || begin == tail
+                    && modern != span
+                    && modern.chars().any(|value| !unknown::is_kana(value))
+        });
+        if near {
+            self.preference.bonus(span, modern)
+        } else {
+            0
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,12 +147,13 @@ pub fn analyze_single(
         lid: unknown::GENERAL_NOUN_LID,
         rid: unknown::GENERAL_NOUN_RID,
     };
-    let state = Rc::new(ReadingState {
-        reading: reading.to_string(),
-        sites: Vec::new(),
-    });
-    let set = candidates_for(lexicon, &state, &[segment], 0, scorer, preference, 0, false);
-    let head = *set.words.first()?;
+    let (known, plain) = ordered_candidates(lexicon, reading, &[segment], 0, scorer, preference);
+    let list: Vec<Word> = known
+        .into_iter()
+        .map(|(_, word)| word)
+        .chain(plain)
+        .collect();
+    let head = *list.first()?;
     segment.word = head;
     if let Some(index) = head.index() {
         let entry = lexicon.entry(index);
@@ -173,48 +164,34 @@ pub fn analyze_single(
         .index()
         .map(|index| lexicon.entry(index).cost)
         .unwrap_or(0);
+    let origin = Origin {
+        reading: reading.to_string(),
+        segment,
+        vowels: Vec::new(),
+    };
     Some(Analysis {
         reading: reading.to_string(),
         segments: vec![segment],
-        candidates: vec![set.words],
+        origins: vec![vec![origin; list.len()]],
+        candidates: vec![list],
         choices: vec![0],
         current: 0,
         cost,
-        sites: Vec::new(),
-        details: vec![set.details],
+        state: Reading::kana(reading),
     })
 }
 
-struct CandidateSet {
-    words: Vec<Word>,
-    details: Vec<CandidateDetail>,
-}
-
-struct AddedCandidate {
-    full: u32,
-    index: usize,
-    target: Rc<ReadingState>,
-    end: usize,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn candidates_for(
+fn ordered_candidates(
     lexicon: &Lexicon,
-    base: &Rc<ReadingState>,
+    reading: &str,
     segments: &[Segment],
     position: usize,
     scorer: &dyn Scorer,
     preference: &dyn Preference,
-    reference_cost: u32,
-    exact_length: bool,
-) -> CandidateSet {
+) -> (Vec<(u32, Word)>, Vec<Word>) {
     let Some(segment) = segments.get(position) else {
-        return CandidateSet {
-            words: Vec::new(),
-            details: Vec::new(),
-        };
+        return (Vec::new(), Vec::new());
     };
-    let reading = &base.reading;
     let span = &reading[segment.begin..segment.end];
     let previous = position.checked_sub(1).map(|index| segments[index]);
     let next = segments.get(position + 1).copied();
@@ -240,146 +217,22 @@ fn candidates_for(
     }
     scored.sort_by_key(|(cost, index)| (*cost, *index));
 
-    let rest = tail_rest(lexicon, reading, segments, position, scorer, preference);
-    let mut merged: Vec<(u32, bool, usize, Word, CandidateDetail)> = scored
-        .iter()
-        .map(|(cost, index)| {
-            (
-                cost.saturating_add(rest),
-                false,
-                *index,
-                Word::known(*index),
-                CandidateDetail {
-                    target: base.clone(),
-                    end: segment.end,
-                },
-            )
-        })
+    let known: Vec<(u32, Word)> = scored
+        .into_iter()
+        .map(|(cost, index)| (cost, Word::known(index)))
         .collect();
-
-    let mut current_moderns: Vec<String> = scored
+    let mut seen: Vec<String> = known
         .iter()
-        .map(|(_, index)| lexicon.entry(*index).modern.to_string())
+        .map(|(_, word)| word_modern(lexicon, *word, span))
         .collect();
-    current_moderns.extend(
-        literal_candidates(span, preference)
-            .into_iter()
-            .map(|(word, _)| word_modern(lexicon, word, span)),
-    );
-    if span.chars().any(unknown::is_kana) {
-        for word in [Word::Hiragana, Word::Katakana] {
-            let modern = word_modern(lexicon, word, span);
-            if !current_moderns.contains(&modern) {
-                current_moderns.push(modern);
-            }
-        }
-    }
-
-    let mut added_spans: Vec<(Rc<ReadingState>, usize)> = Vec::new();
-    let mut suffix_cache: HashMap<(usize, bool), SuffixTable> = HashMap::new();
-    for site_index in 0..base.sites.len() {
-        let site = &base.sites[site_index];
-        let anchor = site.anchor;
-        if segment.begin > anchor && segment.begin != anchor + 'ん'.len_utf8() {
-            continue;
-        }
-        let Some(alt) = base.toggle(site_index).map(Rc::new) else {
-            continue;
-        };
-        let mut matches: Vec<(usize, usize)> = Vec::new();
-        if segment.begin <= anchor {
-            for (end, index) in lexicon.matches(&alt.reading, segment.begin) {
-                if end >= anchor + 'ん'.len_utf8() + 'あ'.len_utf8() {
-                    matches.push((end, index));
-                }
-            }
-        } else {
-            for (end, index) in lexicon.matches(&alt.reading, segment.begin) {
-                matches.push((end, index));
-            }
-        }
-        matches.sort_by_key(|(end, index)| (*end, *index));
-        let mut candidates: Vec<AddedCandidate> = Vec::new();
-        for (end, index) in matches {
-            if exact_length && end - segment.begin != segment.end - segment.begin {
-                continue;
-            }
-            let Some(candidate) = added_candidate(
-                lexicon,
-                &alt,
-                segment.begin,
-                end,
-                index,
-                previous,
-                scorer,
-                preference,
-                reference_cost,
-                &mut suffix_cache,
-            ) else {
-                continue;
-            };
-            candidates.push(candidate);
-        }
-        if candidates.is_empty() && !site.primary && segment.begin <= anchor {
-            let end = anchor + 'ん'.len_utf8();
-            if !exact_length || end - segment.begin == segment.end - segment.begin {
-                for index in lexicon.candidates(&alt.reading, segment.begin, end) {
-                    let Some(candidate) = added_candidate(
-                        lexicon,
-                        &alt,
-                        segment.begin,
-                        end,
-                        index,
-                        previous,
-                        scorer,
-                        preference,
-                        reference_cost,
-                        &mut suffix_cache,
-                    ) else {
-                        continue;
-                    };
-                    candidates.push(candidate);
-                }
-                candidates.sort_by_key(|candidate| (candidate.full, candidate.index));
-                candidates.truncate(1);
-            }
-        }
-        candidates.sort_by_key(|candidate| (candidate.full, candidate.index));
-        for candidate in candidates {
-            let modern = lexicon.entry(candidate.index).modern;
-            if current_moderns.iter().any(|value| value == modern) {
-                continue;
-            }
-            current_moderns.push(modern.to_string());
-            added_spans.push((candidate.target.clone(), candidate.end));
-            merged.push((
-                candidate.full,
-                true,
-                candidate.index,
-                Word::known(candidate.index),
-                CandidateDetail {
-                    target: candidate.target,
-                    end: candidate.end,
-                },
-            ));
-        }
-    }
-    merged.sort_by_key(|(full, added, index, _, _)| (*full, *added, *index));
-
     let mut result: Vec<Word> = Vec::new();
-    let mut details: Vec<CandidateDetail> = Vec::new();
-    for (_, _, _, word, detail) in merged {
-        result.push(word);
-        details.push(detail);
-    }
-    let has_dictionary = !result.is_empty();
-    let mut seen: Vec<String> = result
-        .iter()
-        .map(|word| word_modern(lexicon, *word, span))
-        .collect();
-    let base_detail = CandidateDetail {
-        target: base.clone(),
-        end: segment.end,
+    let has_dictionary = !known.is_empty();
+    let mut add_kana = |word: Word| {
+        let modern = word_modern(lexicon, word, span);
+        if !seen.contains(&modern) {
+            seen.push(modern);
+            result.push(word);
+        }
     };
     if span.chars().any(unknown::is_kana) {
         let kana = if has_dictionary {
@@ -388,15 +241,7 @@ fn candidates_for(
             [Word::Katakana, Word::Hiragana]
         };
         for word in kana {
-            push_kana(
-                lexicon,
-                segment.begin,
-                word,
-                base_detail.clone(),
-                &mut seen,
-                &mut result,
-                &mut details,
-            );
+            add_kana(word);
         }
     }
 
@@ -404,190 +249,12 @@ fn candidates_for(
     literals.sort_by_key(|(_, cost)| *cost);
     for (word, _) in literals {
         result.push(word);
-        details.push(base_detail.clone());
     }
 
-    if !added_spans.is_empty() {
-        for (target, end) in &added_spans {
-            for word in [Word::Hiragana, Word::Katakana] {
-                push_kana(
-                    lexicon,
-                    segment.begin,
-                    word,
-                    CandidateDetail {
-                        target: target.clone(),
-                        end: *end,
-                    },
-                    &mut seen,
-                    &mut result,
-                    &mut details,
-                );
-            }
-        }
-    } else if !has_dictionary && span.chars().any(unknown::is_kana) {
-        for site_index in 0..base.sites.len() {
-            let site = &base.sites[site_index];
-            let Some(alt) = base.toggle(site_index).map(Rc::new) else {
-                continue;
-            };
-            let shift = site.other_tail().len() as isize - site.current_tail().len() as isize;
-            let tail_end = site.anchor + 'ん'.len_utf8() + site.current_tail().len();
-            let end = if segment.end >= tail_end {
-                (segment.end as isize + shift) as usize
-            } else {
-                segment.end
-            };
-            if end <= segment.begin || end > alt.reading.len() || !alt.reading.is_char_boundary(end)
-            {
-                continue;
-            }
-            for word in [Word::Katakana, Word::Hiragana] {
-                push_kana(
-                    lexicon,
-                    segment.begin,
-                    word,
-                    CandidateDetail {
-                        target: alt.clone(),
-                        end,
-                    },
-                    &mut seen,
-                    &mut result,
-                    &mut details,
-                );
-            }
-        }
-    }
-
-    if result.is_empty() {
+    if known.is_empty() && result.is_empty() {
         result.push(Word::Katakana);
-        details.push(base_detail);
     }
-    CandidateSet {
-        words: result,
-        details,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn added_candidate(
-    lexicon: &Lexicon,
-    target: &Rc<ReadingState>,
-    begin: usize,
-    end: usize,
-    index: usize,
-    previous: Option<Segment>,
-    scorer: &dyn Scorer,
-    preference: &dyn Preference,
-    reference_cost: u32,
-    cache: &mut HashMap<(usize, bool), SuffixTable>,
-) -> Option<AddedCandidate> {
-    let entry = lexicon.entry(index);
-    let candidate = Segment {
-        word: Word::known(index),
-        begin,
-        end,
-        lid: entry.lid,
-        rid: entry.rid,
-    };
-    let connect = scorer.connect(previous, candidate);
-    if entry.cost.saturating_add(connect) > reference_cost.saturating_add(3_000) {
-        return None;
-    }
-    let suffix = suffix_cost(lexicon, target, candidate, scorer, preference, cache, true)?;
-    let span = &target.reading[begin..end];
-    let full = entry
-        .cost
-        .saturating_sub(preference.bonus(span, entry.modern))
-        .saturating_add(connect)
-        .saturating_add(suffix);
-    let plain = suffix_cost(
-        lexicon,
-        target,
-        candidate,
-        scorer,
-        &NoPreference,
-        cache,
-        false,
-    )?;
-    let no_discount = entry.cost.saturating_add(connect).saturating_add(plain);
-    if no_discount > reference_cost.saturating_add(3_000) {
-        return None;
-    }
-    Some(AddedCandidate {
-        full,
-        index,
-        target: target.clone(),
-        end,
-    })
-}
-
-fn push_kana(
-    lexicon: &Lexicon,
-    begin: usize,
-    word: Word,
-    detail: CandidateDetail,
-    seen: &mut Vec<String>,
-    result: &mut Vec<Word>,
-    details: &mut Vec<CandidateDetail>,
-) {
-    let modern = word_modern(lexicon, word, &detail.target.reading[begin..detail.end]);
-    if !seen.contains(&modern) {
-        seen.push(modern);
-        result.push(word);
-        details.push(detail);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn suffix_cost(
-    lexicon: &Lexicon,
-    state: &Rc<ReadingState>,
-    segment: Segment,
-    scorer: &dyn Scorer,
-    preference: &dyn Preference,
-    cache: &mut HashMap<(usize, bool), SuffixTable>,
-    with_preference: bool,
-) -> Option<u32> {
-    if segment.end == state.reading.len() {
-        return Some(scorer.finish(Some(segment)));
-    }
-    let key = (Rc::as_ptr(state) as usize, with_preference);
-    cache
-        .entry(key)
-        .or_insert_with(|| SuffixTable::build(lexicon, &state.reading, scorer, preference));
-    cache
-        .get(&key)?
-        .cost(segment, segment.end, scorer, state.reading.len())
-}
-
-fn tail_rest(
-    lexicon: &Lexicon,
-    reading: &str,
-    segments: &[Segment],
-    position: usize,
-    scorer: &dyn Scorer,
-    preference: &dyn Preference,
-) -> u32 {
-    let mut cost: u32 = 0;
-    for index in position + 1..segments.len() {
-        let segment = segments[index];
-        let span = &reading[segment.begin..segment.end];
-        cost = cost.saturating_add(match segment.word {
-            Word::Known(entry) => {
-                let value = lexicon.entry(entry);
-                value
-                    .cost
-                    .saturating_sub(preference.bonus(span, value.modern))
-            }
-            _ => span.chars().count() as u32 * unknown::COST_PER_CHAR,
-        });
-        if let Some(following) = segments.get(index + 1) {
-            cost = cost.saturating_add(scorer.connect(Some(segment), *following));
-        } else {
-            cost = cost.saturating_add(scorer.finish(Some(segment)));
-        }
-    }
-    cost
+    (known, result)
 }
 
 const LITERAL_COST: u32 = 3_600;
@@ -642,30 +309,15 @@ impl Analysis {
     }
 
     pub fn candidate_modern(&self, lexicon: &Lexicon, segment: usize) -> Option<String> {
-        let word = self.word(segment)?;
-        match word {
+        match self.word(segment)? {
             Word::Known(index) => Some(lexicon.entry(index).modern.to_string()),
-            _ => Some(word_surface(
+            word => Some(word_surface(
                 lexicon,
                 word,
-                self.candidate_reading(segment, self.choices[segment]),
+                self.segment_reading(segment),
                 Profile::Gendai,
             )),
         }
-    }
-
-    fn candidate_reading(&self, segment: usize, candidate: usize) -> &str {
-        let Some(begin) = self.segments.get(segment).map(|span| span.begin) else {
-            return "";
-        };
-        let Some(detail) = self
-            .details
-            .get(segment)
-            .and_then(|list| list.get(candidate))
-        else {
-            return "";
-        };
-        &detail.target.reading[begin..detail.end]
     }
 
     pub fn segment_reading(&self, segment: usize) -> &str {
@@ -708,12 +360,8 @@ impl Analysis {
         profile: Profile,
     ) -> Option<String> {
         let word = *self.candidates.get(segment)?.get(candidate)?;
-        Some(word_surface(
-            lexicon,
-            word,
-            self.candidate_reading(segment, candidate),
-            profile,
-        ))
+        let reading = &self.origins[segment][candidate].reading;
+        Some(word_surface(lexicon, word, reading, profile))
     }
 
     pub fn text(&self, lexicon: &Lexicon, profile: Profile) -> String {
@@ -734,43 +382,20 @@ impl Analysis {
         let Some(list) = self.candidates.get(segment) else {
             return false;
         };
-        let count = list.len();
-        if let Some(index) = (0..count).find(|candidate| {
-            word_modern(
-                lexicon,
-                list[*candidate],
-                self.candidate_reading(segment, *candidate),
-            ) == target
-        }) {
-            self.choices[segment] = index;
-            return true;
-        }
-        let word = match style {
-            KanaStyle::Hiragana => Word::Hiragana,
-            KanaStyle::Katakana => Word::Katakana,
+        let Some(index) = list
+            .iter()
+            .zip(&self.origins[segment])
+            .position(|(&word, origin)| {
+                origin.reading == span && word_modern(lexicon, word, span) == target
+            })
+        else {
+            return false;
         };
-        let detail = CandidateDetail {
-            target: Rc::new(ReadingState {
-                reading: self.reading.clone(),
-                sites: self.sites.clone(),
-            }),
-            end: position.end,
-        };
-        self.candidates[segment].push(word);
-        self.details[segment].push(detail);
-        self.choices[segment] = count;
+        self.choices[segment] = index;
         true
     }
 
-    pub fn choose(&mut self, segment: usize, candidate: usize) {
-        if let Some(list) = self.candidates.get(segment) {
-            if candidate < list.len() {
-                self.choices[segment] = candidate;
-            }
-        }
-    }
-
-    pub fn select(
+    pub fn choose(
         &mut self,
         lexicon: &Lexicon,
         scorer: &dyn Scorer,
@@ -778,88 +403,46 @@ impl Analysis {
         segment: usize,
         candidate: usize,
     ) {
-        let Some(detail) = self
-            .details
+        let Some(origin) = self
+            .origins
             .get(segment)
             .and_then(|list| list.get(candidate))
-            .map(|detail| (detail.target.clone(), detail.end))
+            .cloned()
         else {
             return;
         };
-        let Some(position) = self.segments.get(segment).copied() else {
-            return;
-        };
-        let (target, end) = detail;
-        if end <= position.begin || end > target.reading.len() {
-            return;
-        }
-        let chosen = self.candidates[segment][candidate];
-        let (lid, rid) = match chosen.index() {
-            Some(index) => {
-                let entry = lexicon.entry(index);
-                (entry.lid, entry.rid)
-            }
-            None => (unknown::GENERAL_NOUN_LID, unknown::GENERAL_NOUN_RID),
-        };
-        if target.reading == self.reading && end == self.segments[segment].end {
-            self.choices[segment] = candidate;
-            self.segments[segment].word = chosen;
-            self.segments[segment].lid = lid;
-            self.segments[segment].rid = rid;
-            return;
-        }
-        let Some((tail, _)) = best_path_range_with_cost(
-            lexicon,
-            &target.reading,
-            end,
-            target.reading.len(),
-            scorer,
-            &NoPreference,
-            Some(Segment {
-                word: chosen,
-                begin: position.begin,
-                end,
-                lid,
-                rid,
-            }),
-        ) else {
-            return;
-        };
-
-        self.reading = target.reading.clone();
-        self.sites = target.sites.clone();
-        self.segments.truncate(segment + 1);
-        self.candidates.truncate(segment + 1);
-        self.details.truncate(segment + 1);
-        self.choices.truncate(segment + 1);
-        self.segments[segment].end = end;
-        self.segments[segment].word = chosen;
-        self.segments[segment].lid = lid;
-        self.segments[segment].rid = rid;
         self.choices[segment] = candidate;
-
-        let reference = best_path_with_cost(lexicon, &target.reading, scorer, &NoPreference)
-            .map(|(_, cost)| cost)
-            .unwrap_or(self.cost);
-        self.cost = reference;
-        for (offset, span) in tail.iter().enumerate() {
-            self.segments.push(*span);
-            let position = segment + 1 + offset;
-            let set = candidates_for(
-                lexicon,
-                &target,
-                &self.segments,
-                position,
-                scorer,
-                preference,
-                reference,
-                false,
-            );
-            self.candidates.push(set.words);
-            self.details.push(set.details);
-            self.choices.push(0);
+        if origin.reading == self.segment_reading(segment) {
+            return;
         }
-        self.current = self.current.min(self.segment_count().saturating_sub(1));
+        let (end, old_end) = (origin.segment.end, self.segments[segment].end);
+        let chosen = self.state.with(origin.vowels);
+        let vowels = (0..chosen.tails.len())
+            .map(|site| {
+                let touched = chosen.tails[site] <= end || self.state.tails[site] <= old_end;
+                if touched {
+                    chosen.vowels[site]
+                } else {
+                    self.state.vowels[site]
+                }
+            })
+            .collect();
+        self.state = self.state.with(vowels);
+        self.reading = self.state.text.clone();
+        self.segments.truncate(segment);
+        self.segments.push(origin.segment);
+        self.candidates.truncate(segment + 1);
+        self.origins.truncate(segment + 1);
+        self.choices.truncate(segment + 1);
+        let near = Near {
+            preference,
+            tails: &self.state.tails,
+        };
+        let left = Some(origin.segment);
+        if let Some((rest, _)) = best_path_after(lexicon, &self.reading, left, scorer, &near) {
+            self.segments.extend(rest);
+        }
+        self.fill(lexicon, scorer, preference);
     }
 
     pub fn cycle(
@@ -869,12 +452,211 @@ impl Analysis {
         preference: &dyn Preference,
         segment: usize,
     ) {
-        if let Some(list) = self.candidates.get(segment) {
-            if !list.is_empty() {
-                let candidate = (self.choices[segment] + 1) % list.len();
-                self.select(lexicon, scorer, preference, segment, candidate);
+        let count = self.candidate_count(segment);
+        if count > 0 {
+            let candidate = (self.choices[segment] + 1) % count;
+            self.choose(lexicon, scorer, preference, segment, candidate);
+        }
+    }
+
+    fn fill(&mut self, lexicon: &Lexicon, scorer: &dyn Scorer, preference: &dyn Preference) {
+        if self.candidates.len() >= self.segments.len() {
+            return;
+        }
+        let tails = self.other_tails(lexicon, scorer);
+        for position in self.candidates.len()..self.segments.len() {
+            let (words, origins) = self.list(lexicon, scorer, preference, position, &tails, false);
+            self.candidates.push(words);
+            self.origins.push(origins);
+            self.choices.push(0);
+        }
+    }
+
+    fn other_tails(&self, lexicon: &Lexicon, scorer: &dyn Scorer) -> Vec<(Reading, Tails)> {
+        (0..self.state.tails.len())
+            .map(|site| {
+                let other = self.state.flipped(site);
+                let tails = Tails::new(lexicon, &other.text, scorer);
+                (other, tails)
+            })
+            .collect()
+    }
+
+    fn list(
+        &self,
+        lexicon: &Lexicon,
+        scorer: &dyn Scorer,
+        preference: &dyn Preference,
+        position: usize,
+        others: &[(Reading, Tails)],
+        exact: bool,
+    ) -> (Vec<Word>, Vec<Origin>) {
+        let segment = self.segments[position];
+        let begin = segment.begin;
+        let previous = position.checked_sub(1).map(|index| self.segments[index]);
+        let (known, plain) = ordered_candidates(
+            lexicon,
+            &self.reading,
+            &self.segments,
+            position,
+            scorer,
+            preference,
+        );
+        let span = self.segment_reading(position);
+        let own = Origin {
+            reading: span.to_string(),
+            segment,
+            vowels: self.state.vowels.clone(),
+        };
+        let mut seen: Vec<String> = known
+            .iter()
+            .map(|(_, word)| *word)
+            .chain(plain.iter().copied())
+            .map(|word| word_modern(lexicon, word, span))
+            .collect();
+
+        let beyond = self.cost_after(lexicon, scorer, position);
+        let next = self.segments.get(position + 1).copied();
+        let joint = |candidate: Segment| {
+            let right = next.map_or_else(
+                || scorer.finish(Some(candidate)),
+                |next| scorer.connect(Some(candidate), next),
+            );
+            scorer.connect(previous, candidate) + right + beyond
+        };
+        let limit = known
+            .iter()
+            .filter_map(|(_, word)| word.index())
+            .map(|index| {
+                let entry = lexicon.entry(index);
+                let candidate = Segment {
+                    word: Word::known(index),
+                    lid: entry.lid,
+                    rid: entry.rid,
+                    ..segment
+                };
+                entry.cost + joint(candidate)
+            })
+            .min()
+            .unwrap_or_else(|| {
+                span.chars().count() as u32 * unknown::COST_PER_CHAR + joint(segment)
+            })
+            + OTHER_READING_LIMIT;
+
+        let mut added: Vec<(u32, Word, Origin)> = Vec::new();
+        let mut kana: Vec<Origin> = Vec::new();
+        for ((other, tails), &tail) in others.iter().zip(&self.state.tails) {
+            if begin > tail {
+                continue;
+            }
+            let word = |(end, index): (usize, usize)| {
+                let entry = lexicon.entry(index);
+                let candidate = Segment {
+                    word: Word::known(index),
+                    begin,
+                    end,
+                    lid: entry.lid,
+                    rid: entry.rid,
+                };
+                let around = scorer
+                    .connect(previous, candidate)
+                    .saturating_add(tails.after(candidate, scorer));
+                if entry.cost.saturating_add(around) > limit
+                    || (exact && end != segment.end)
+                    || seen.iter().any(|modern| modern == entry.modern)
+                {
+                    return None;
+                }
+                let reading = &other.text[begin..end];
+                let cost = entry
+                    .cost
+                    .saturating_sub(preference.bonus(reading, entry.modern))
+                    + around;
+                let origin = Origin {
+                    reading: reading.to_string(),
+                    segment: candidate,
+                    vowels: other.vowels.clone(),
+                };
+                Some((cost, candidate.word, origin))
+            };
+            let matches = lexicon.matches(&other.text, begin);
+            let mut found: Vec<_> = matches
+                .iter()
+                .filter(|(end, _)| *end > tail)
+                .filter_map(|&pair| word(pair))
+                .collect();
+            if found.is_empty() {
+                let ending = matches
+                    .iter()
+                    .filter(|(end, _)| *end == tail)
+                    .filter_map(|&pair| word(pair));
+                found.extend(ending.min_by_key(|(cost, ..)| *cost));
+            }
+            found.sort_by_key(|(cost, ..)| *cost);
+            for (cost, word, origin) in found {
+                let modern = word_modern(lexicon, word, &origin.reading);
+                if !seen.contains(&modern) {
+                    seen.push(modern);
+                    if !kana.iter().any(|value| value.reading == origin.reading) {
+                        kana.push(origin.clone());
+                    }
+                    added.push((cost, word, origin));
+                }
+            }
+            if known.is_empty() && tail < segment.end && !exact {
+                let end = segment.end + other.text.len() - self.reading.len();
+                kana.push(Origin {
+                    reading: other.text[begin..end].to_string(),
+                    segment: Segment { end, ..segment },
+                    vowels: other.vowels.clone(),
+                });
             }
         }
+
+        let mut merged: Vec<(u32, Word, Origin)> = known
+            .into_iter()
+            .map(|(cost, word)| (cost + beyond, word, own.clone()))
+            .collect();
+        let mut plain = plain.into_iter().map(|word| (0, word, own.clone()));
+        if merged.is_empty() {
+            merged.extend(plain.next());
+        }
+        merged.extend(added);
+        merged[1..].sort_by_key(|(cost, ..)| *cost);
+        merged.extend(plain);
+        for origin in kana {
+            for word in [Word::Hiragana, Word::Katakana] {
+                let modern = word_modern(lexicon, word, &origin.reading);
+                if !seen.contains(&modern) {
+                    seen.push(modern);
+                    merged.push((0, word, origin.clone()));
+                }
+            }
+        }
+        merged
+            .into_iter()
+            .map(|(_, word, origin)| (word, origin))
+            .unzip()
+    }
+
+    fn cost_after(&self, lexicon: &Lexicon, scorer: &dyn Scorer, position: usize) -> u32 {
+        let rest = &self.segments[position + 1..];
+        rest.iter()
+            .enumerate()
+            .map(|(index, &segment)| {
+                let own = match segment.word {
+                    Word::Known(index) => lexicon.entry(index).cost,
+                    _ => {
+                        let span = &self.reading[segment.begin..segment.end];
+                        span.chars().count() as u32 * unknown::COST_PER_CHAR
+                    }
+                };
+                own + match rest.get(index + 1) {
+                    Some(&next) => scorer.connect(Some(segment), next),
+                    None => scorer.finish(Some(segment)),
+                }
+            })
+            .sum()
     }
 
     pub fn shift(&mut self, delta: isize) {
@@ -935,7 +717,7 @@ impl Analysis {
             self.segments[position].end = next_end;
             self.segments.remove(position + 1);
             self.candidates.remove(position + 1);
-            self.details.remove(position + 1);
+            self.origins.remove(position + 1);
             self.choices.remove(position + 1);
             self.refresh(lexicon, scorer, preference, position);
             return true;
@@ -957,36 +739,30 @@ impl Analysis {
         preference: &dyn Preference,
         position: usize,
     ) {
-        let base = Rc::new(ReadingState {
-            reading: self.reading.clone(),
-            sites: self.sites.clone(),
-        });
-        let set = candidates_for(
+        let (known, plain) = ordered_candidates(
             lexicon,
-            &base,
+            &self.reading,
             &self.segments,
             position,
             scorer,
             preference,
-            self.cost,
-            true,
         );
-        if let Some(head) = set.words.first().copied() {
-            self.segments[position].word = head;
-            match head.index() {
-                Some(index) => {
-                    let entry = lexicon.entry(index);
-                    self.segments[position].lid = entry.lid;
-                    self.segments[position].rid = entry.rid;
-                }
-                None => {
-                    self.segments[position].lid = crate::unknown::GENERAL_NOUN_LID;
-                    self.segments[position].rid = crate::unknown::GENERAL_NOUN_RID;
-                }
-            }
+        if let Some(head) = known.iter().map(|(_, word)| *word).chain(plain).next() {
+            let (lid, rid) = head.index().map_or(
+                (unknown::GENERAL_NOUN_LID, unknown::GENERAL_NOUN_RID),
+                |index| (lexicon.entry(index).lid, lexicon.entry(index).rid),
+            );
+            self.segments[position] = Segment {
+                word: head,
+                lid,
+                rid,
+                ..self.segments[position]
+            };
         }
-        self.candidates[position] = set.words;
-        self.details[position] = set.details;
+        let tails = self.other_tails(lexicon, scorer);
+        let (list, origins) = self.list(lexicon, scorer, preference, position, &tails, true);
+        self.origins[position] = origins;
+        self.candidates[position] = list;
         self.choices[position] = 0;
     }
 }

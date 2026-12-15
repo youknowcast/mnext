@@ -88,7 +88,7 @@ fn reconversion_replaces_the_committed_surface() {
                 .is_some_and(|index| data.lexicon.entry(index).modern == "項")
         })
         .expect("項");
-    again.choose(0, index);
+    again.choose(&data.lexicon, &data.connection, &NoPreference, 0, index);
     let replacement = again.text(&data.lexicon, Profile::Kyu);
 
     assert_eq!(replacement, "項");

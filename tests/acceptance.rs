@@ -103,11 +103,6 @@ fn henshuu_prefers_the_old_word_form_in_kyu() {
 
 #[test]
 fn ambiguous_nn_uses_the_best_analysis() {
-    assert_eq!(romaji::to_kana_variants("hanni"), vec!["はんに", "はんい"]);
-    assert_eq!(
-        romaji::to_kana_variants("konnichi"),
-        vec!["こんにち", "こんいち"]
-    );
     let data = data();
     for (input, expected) in [("hanni", "範圍"), ("konnichi", "今日"), ("onna", "女")] {
         let analysis =
@@ -144,7 +139,7 @@ fn verb_forms_come_from_rules_and_words() {
                 .is_some_and(|index| data.lexicon.entry(index).modern == "言っ")
         })
         .expect("言っ");
-    analysis.choose(0, position);
+    analysis.choose(&data.lexicon, &data.connection, &NoPreference, 0, position);
     assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "言つた");
 }
 
@@ -432,8 +427,8 @@ fn boundary_resize_updates_split_and_surface() {
     );
     assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "けふ東京");
 
-    analysis.choose(0, 1);
-    analysis.choose(1, 1);
+    analysis.choose(&data.lexicon, &data.connection, &NoPreference, 0, 1);
+    analysis.choose(&data.lexicon, &data.connection, &NoPreference, 1, 1);
 
     resize(&mut analysis, 1);
     assert_eq!(

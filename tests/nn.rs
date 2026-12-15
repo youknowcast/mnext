@@ -6,7 +6,7 @@ use std::process;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mnext::analysis::{analyze, analyze_input, selected_reading, Analysis, KanaStyle};
+use mnext::analysis::{analyze, analyze_input, resolve, Analysis, KanaStyle};
 use mnext::capi;
 use mnext::connection::Connection;
 use mnext::convert::NoPreference;
@@ -71,7 +71,7 @@ fn find_candidate(analysis: &Analysis, segment: usize, modern: &str) -> usize {
 fn select(analysis: &mut Analysis, segment: usize, modern: &str) {
     let data = data();
     let candidate = find_candidate(analysis, segment, modern);
-    analysis.select(
+    analysis.choose(
         &data.lexicon,
         &data.connection,
         &NoPreference,
@@ -202,7 +202,7 @@ fn a_later_segment_can_take_the_other_reading() {
 #[test]
 fn earlier_segments_keep_their_choices() {
     let mut analysis = analyzed("kyouhamanninndesu");
-    analysis.choose(0, 2);
+    analysis.choose(&data().lexicon, &data().connection, &NoPreference, 0, 2);
     let first = analysis.surface(&data().lexicon, 0, Profile::Gendai);
     select(&mut analysis, 2, "満員");
     assert_eq!(analysis.surface(&data().lexicon, 0, Profile::Gendai), first);
@@ -377,9 +377,213 @@ fn display_reading_uses_the_dictionary() {
         ("hann", "はん"),
     ];
     for (input, expected) in cases {
-        let state =
-            selected_reading(&data.lexicon, input, &data.connection, &NoPreference).expect(input);
-        assert_eq!(state.reading, expected, "{input}");
+        let state = resolve(&data.lexicon, input, &data.connection, &NoPreference);
+        assert_eq!(state.text, expected, "{input}");
     }
     assert_eq!(text(&analyzed("han'ei"), Profile::Kyu), "反映");
+}
+
+fn resize(analysis: &mut Analysis, delta: isize) {
+    let data = data();
+    analysis.resize(&data.lexicon, &data.connection, &NoPreference, delta);
+}
+
+#[test]
+fn learned_other_reading_keeps_the_first_candidate() {
+    let directory = temp_dir("other-first");
+    let learning = directory.join("learning.tsv");
+    fs::write(
+        &learning,
+        "# reading\tmodern\tcount\nに\tに\t3\nの\tの\t3\nな\tな\t3\nじんい\t人為\t1\nしせん\t視線\t1\nろくまんえん\t六万円\t1\n",
+    )
+    .unwrap();
+    let engine = engine(&learning);
+    for (input, expected) in [
+        ("zinnikai", "人為会"),
+        ("sisennou", "視線王"),
+        ("rokumannenn", "六万円"),
+    ] {
+        let analysis = capi_analysis(engine, input);
+        let rendered = take(unsafe { capi::mnext_text(engine, analysis, 1) });
+        assert_eq!(rendered, expected, "{input}");
+        let mut readings = String::new();
+        for segment in 0..unsafe { capi::mnext_segment_count(analysis) } {
+            readings.push_str(&take(unsafe {
+                capi::mnext_segment_reading(analysis, segment)
+            }));
+        }
+        let whole = take(unsafe {
+            let input = CString::new(input).unwrap();
+            capi::mnext_reading(engine, input.as_ptr())
+        });
+        assert_eq!(readings, whole, "{input}");
+        unsafe { capi::mnext_analysis_free(analysis) };
+    }
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn resized_first_segment_keeps_its_own_candidate_first() {
+    let directory = temp_dir("resized-first");
+    let learning = directory.join("learning.tsv");
+    let engine = engine(&learning);
+    let analysis = capi_analysis(engine, "ninni");
+    unsafe { capi::mnext_resize(engine, analysis, 1) };
+    assert_eq!(
+        take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, 0, 1) }),
+        "ニンニ"
+    );
+    assert_eq!(
+        take(unsafe { capi::mnext_surface(engine, analysis, 0, 1) }),
+        "ニンニ"
+    );
+    assert_eq!(
+        take(unsafe { capi::mnext_segment_reading(analysis, 0) }),
+        "にんに"
+    );
+    let count = unsafe { capi::mnext_candidate_count(analysis, 0) };
+    for candidate in 0..count {
+        let surface =
+            take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, candidate, 1) });
+        if surface == "任意" {
+            unsafe { capi::mnext_choose(engine, analysis, 0, candidate) };
+            break;
+        }
+    }
+    assert_eq!(
+        take(unsafe { capi::mnext_segment_reading(analysis, 0) }),
+        "にんい"
+    );
+    unsafe { capi::mnext_learn(engine, analysis) };
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert!(saved.contains("にんい\t任意\t1"), "{saved}");
+    assert!(!saved.contains("にんに\t任意"), "{saved}");
+    unsafe { capi::mnext_analysis_free(analysis) };
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn choosing_a_later_segment_does_not_erase_an_earlier_choice() {
+    let mut analysis = analyzed("itimannenn");
+    select(&mut analysis, 2, "円");
+    select(&mut analysis, 0, "一");
+    assert_eq!(text(&analysis, Profile::Gendai), "一万円");
+}
+
+#[test]
+fn other_reading_limit_uses_the_remaining_cost() {
+    let analysis = analyzed("onnanozyunnihonzinnwosuru");
+    assert_eq!(
+        candidate_surfaces(&analysis, 2),
+        vec!["純日本人", "じゅんにほんじん", "ジュンニホンジン"]
+    );
+}
+
+#[test]
+fn resizing_after_choosing_does_not_change_the_lists() {
+    let data = data();
+    let mut plain = analyzed("turemodoseruga");
+    let mut chosen = analyzed("turemodoseruga");
+    let segment = 1;
+    let index = 9.min(chosen.candidate_count(segment) - 1);
+    chosen.choose(
+        &data.lexicon,
+        &data.connection,
+        &NoPreference,
+        segment,
+        index,
+    );
+    resize(&mut plain, -1);
+    resize(&mut chosen, -1);
+    assert_eq!(plain.segment_count(), chosen.segment_count());
+    for segment in 0..plain.segment_count() {
+        assert_eq!(
+            candidate_surfaces(&plain, segment),
+            candidate_surfaces(&chosen, segment),
+            "{segment}"
+        );
+        assert_eq!(
+            plain.segment_reading(segment),
+            chosen.segment_reading(segment),
+            "{segment}"
+        );
+    }
+}
+
+#[test]
+fn cycling_back_restores_all_segments() {
+    let data = data();
+    for (input, segment) in [("nanahyakumannenn", 0), ("watasinomonninituite", 2)] {
+        let mut analysis = analyzed(input);
+        let texts: Vec<String> = (0..analysis.segment_count())
+            .map(|index| analysis.surface(&data.lexicon, index, Profile::Gendai))
+            .collect();
+        let readings: Vec<String> = (0..analysis.segment_count())
+            .map(|index| analysis.segment_reading(index).to_string())
+            .collect();
+        let count = analysis.candidate_count(segment);
+        for _ in 0..count {
+            analysis.cycle(&data.lexicon, &data.connection, &NoPreference, segment);
+        }
+        assert_eq!(analysis.segment_count(), texts.len(), "{input}");
+        assert_eq!(
+            (0..analysis.segment_count())
+                .map(|index| analysis.surface(&data.lexicon, index, Profile::Gendai))
+                .collect::<Vec<_>>(),
+            texts,
+            "{input}"
+        );
+        assert_eq!(
+            (0..analysis.segment_count())
+                .map(|index| analysis.segment_reading(index).to_string())
+                .collect::<Vec<_>>(),
+            readings,
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn learning_the_next_reading_selects_it_next_time() {
+    let directory = temp_dir("next-reading");
+    let learning = directory.join("learning.tsv");
+    let engine = engine(&learning);
+    let analysis = capi_analysis(engine, "itimannenn");
+    let count = unsafe { capi::mnext_candidate_count(analysis, 2) };
+    let mut found = false;
+    for candidate in 0..count {
+        let surface =
+            take(unsafe { capi::mnext_candidate_surface(engine, analysis, 2, candidate, 1) });
+        if surface == "円" {
+            unsafe { capi::mnext_choose(engine, analysis, 2, candidate) };
+            found = true;
+            break;
+        }
+    }
+    assert!(found);
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+
+    let analysis = capi_analysis(engine, "itimannenn");
+    assert_eq!(
+        take(unsafe { capi::mnext_text(engine, analysis, 1) }),
+        "1万円"
+    );
+    let whole = take(unsafe {
+        let input = CString::new("itimannenn").unwrap();
+        capi::mnext_reading(engine, input.as_ptr())
+    });
+    assert_eq!(whole, "いちまんえん");
+    let mut readings = String::new();
+    for segment in 0..unsafe { capi::mnext_segment_count(analysis) } {
+        readings.push_str(&take(unsafe {
+            capi::mnext_segment_reading(analysis, segment)
+        }));
+    }
+    assert_eq!(readings, whole);
+    unsafe { capi::mnext_analysis_free(analysis) };
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
 }
