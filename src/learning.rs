@@ -1,18 +1,18 @@
 use crate::convert::Preference;
 use crate::lexicon::Lexicon;
 use crate::unknown;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
 pub struct Learning {
     path: Option<PathBuf>,
-    counts: HashMap<(String, String), u32>,
+    counts: BTreeMap<(String, String), u32>,
 }
 
 impl Learning {
     pub fn load(path: PathBuf) -> Self {
-        let mut counts = HashMap::new();
+        let mut counts = BTreeMap::new();
         if let Ok(text) = fs::read_to_string(&path) {
             for line in text.lines() {
                 if line.is_empty() || line.starts_with('#') {
@@ -38,7 +38,7 @@ impl Learning {
     pub fn in_memory() -> Self {
         Learning {
             path: None,
-            counts: HashMap::new(),
+            counts: BTreeMap::new(),
         }
     }
 
@@ -58,12 +58,9 @@ impl Learning {
 
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let mut keys: Vec<&(String, String)> = self.counts.keys().collect();
-        keys.sort();
         let mut text = String::from("# reading\tmodern\tcount\n");
-        for key in keys {
-            let count = self.counts[key];
-            text.push_str(&format!("{}\t{}\t{}\n", key.0, key.1, count));
+        for ((reading, modern), count) in &self.counts {
+            text.push_str(&format!("{reading}\t{modern}\t{count}\n"));
         }
         let _ = fs::write(path, text);
     }
