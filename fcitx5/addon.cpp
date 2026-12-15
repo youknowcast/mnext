@@ -604,7 +604,7 @@ private:
     }
 
     std::string kana() {
-        return take(mnext_kana(buffer_.c_str()));
+        return take(mnext_reading(engine_, buffer_.c_str()));
     }
 
     std::string applySpacing(fcitx::InputContext *ic, const std::string &text) {
