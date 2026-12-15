@@ -261,7 +261,7 @@ public:
                 event.filterAndAccept();
                 return;
             }
-            mnext_cycle(analysis_, mnext_current(analysis_));
+            mnext_cycle(engine_, analysis_, mnext_current(analysis_));
             update(ic);
             event.filterAndAccept();
             return;
@@ -279,7 +279,7 @@ public:
             int choice = mnext_choice(analysis_, segment);
             choice += key.sym() == FcitxKey_Down ? 1 : -1;
             choice = (choice + count) % count;
-            mnext_choose(analysis_, segment, choice);
+            mnext_choose(engine_, analysis_, segment, choice);
             update(ic);
             event.filterAndAccept();
             return;
@@ -313,7 +313,7 @@ public:
         if (key.sym() >= '1' && key.sym() <= '9') {
             if (analysis_) {
                 const int segment = mnext_current(analysis_);
-                mnext_choose(analysis_, segment, key.sym() - '1');
+                mnext_choose(engine_, analysis_, segment, key.sym() - '1');
                 update(ic);
                 event.filterAndAccept();
                 return;
@@ -443,7 +443,7 @@ private:
         if (!analysis_) {
             return;
         }
-        mnext_choose(analysis_, mnext_current(analysis_), candidate);
+        mnext_choose(engine_, analysis_, mnext_current(analysis_), candidate);
         update(ic);
     }
 

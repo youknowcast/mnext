@@ -39,7 +39,7 @@ int main(void) {
         mnext_free_string(surface);
     }
 
-    mnext_choose(analysis, 0, 3);
+    mnext_choose(engine, analysis, 0, 3);
     show_text(engine, analysis, "chosen");
 
     mnext_analysis_free(analysis);

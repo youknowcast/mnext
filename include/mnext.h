@@ -44,12 +44,14 @@ int mnext_segment_count(const MnextAnalysisHandle *analysis);
 int mnext_candidate_count(const MnextAnalysisHandle *analysis, int segment);
 int mnext_choice(const MnextAnalysisHandle *analysis, int segment);
 int mnext_current(const MnextAnalysisHandle *analysis);
-void mnext_choose(MnextAnalysisHandle *analysis, int segment, int candidate);
+void mnext_choose(MnextEngineHandle *engine, MnextAnalysisHandle *analysis,
+                  int segment, int candidate);
 void mnext_choose_hiragana(const MnextEngineHandle *engine,
                            MnextAnalysisHandle *analysis, int segment);
 void mnext_choose_katakana(const MnextEngineHandle *engine,
                            MnextAnalysisHandle *analysis, int segment);
-void mnext_cycle(MnextAnalysisHandle *analysis, int segment);
+void mnext_cycle(MnextEngineHandle *engine, MnextAnalysisHandle *analysis,
+                 int segment);
 void mnext_shift(MnextAnalysisHandle *analysis, int delta);
 void mnext_resize(MnextEngineHandle *engine, MnextAnalysisHandle *analysis,
                   int delta);

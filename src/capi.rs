@@ -416,19 +416,37 @@ pub unsafe extern "C" fn mnext_current(analysis: *const Analysis) -> i32 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mnext_choose(analysis: *mut Analysis, segment: i32, candidate: i32) {
-    if analysis.is_null() || segment < 0 || candidate < 0 {
+pub unsafe extern "C" fn mnext_choose(
+    engine: *mut Engine,
+    analysis: *mut Analysis,
+    segment: i32,
+    candidate: i32,
+) {
+    if engine.is_null() || analysis.is_null() || segment < 0 || candidate < 0 {
         return;
     }
-    (*analysis).choose(segment as usize, candidate as usize);
+    let engine = &*engine;
+    (*analysis).select(
+        &engine.lexicon,
+        &engine.connection,
+        &engine.learning,
+        segment as usize,
+        candidate as usize,
+    );
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mnext_cycle(analysis: *mut Analysis, segment: i32) {
-    if analysis.is_null() || segment < 0 {
+pub unsafe extern "C" fn mnext_cycle(engine: *mut Engine, analysis: *mut Analysis, segment: i32) {
+    if engine.is_null() || analysis.is_null() || segment < 0 {
         return;
     }
-    (*analysis).cycle(segment as usize);
+    let engine = &*engine;
+    (*analysis).cycle(
+        &engine.lexicon,
+        &engine.connection,
+        &engine.learning,
+        segment as usize,
+    );
 }
 
 #[no_mangle]
