@@ -83,14 +83,19 @@ pub fn selected_reading(
 ) -> Option<ReadingState> {
     let mut state = crate::romaji::to_kana_state(input, &[]);
     for index in 0..state.sites.len() {
-        let Some((_, current)) = best_path_with_cost(lexicon, &state.reading, scorer, preference)
+        let anchor = state.sites[index].anchor;
+        let limited = SitePreference {
+            inner: preference,
+            anchor,
+        };
+        let Some((_, current)) = best_path_with_cost(lexicon, &state.reading, scorer, &limited)
         else {
             continue;
         };
         let Some(candidate) = state.toggle(index) else {
             continue;
         };
-        let Some((_, flipped)) = best_path_with_cost(lexicon, &candidate.reading, scorer, preference)
+        let Some((_, flipped)) = best_path_with_cost(lexicon, &candidate.reading, scorer, &limited)
         else {
             continue;
         };
@@ -99,6 +104,25 @@ pub fn selected_reading(
         }
     }
     Some(state)
+}
+
+struct SitePreference<'a> {
+    inner: &'a dyn Preference,
+    anchor: usize,
+}
+
+impl Preference for SitePreference<'_> {
+    fn bonus(&self, reading: &str, modern: &str) -> u32 {
+        self.inner.bonus(reading, modern)
+    }
+
+    fn bonus_at(&self, reading: &str, begin: usize, end: usize, modern: &str) -> u32 {
+        if begin <= self.anchor && self.anchor + 'ん'.len_utf8() <= end {
+            self.inner.bonus(&reading[begin..end], modern)
+        } else {
+            0
+        }
+    }
 }
 
 pub fn analyze_input(

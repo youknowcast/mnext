@@ -1,7 +1,13 @@
-use std::path::PathBuf;
+use std::ffi::{CStr, CString};
+use std::fs;
+use std::os::raw::c_char;
+use std::path::{Path, PathBuf};
+use std::process;
 use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use mnext::analysis::{analyze, analyze_input, Analysis, KanaStyle};
+use mnext::analysis::{analyze, analyze_input, selected_reading, Analysis, KanaStyle};
+use mnext::capi;
 use mnext::connection::Connection;
 use mnext::convert::NoPreference;
 use mnext::lexicon::Lexicon;
@@ -226,3 +232,154 @@ fn resizing_adds_words_of_the_new_length_only() {
     assert_eq!(&surfaces[..2], ["万人", "満員"]);
 }
 
+fn temp_dir(name: &str) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("mnext-nn-{}-{name}-{stamp}", process::id()));
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn data_file(name: &str) -> CString {
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
+    CString::new(directory.join(name).to_str().expect("path")).expect("cstring")
+}
+
+fn take(value: *mut c_char) -> String {
+    if value.is_null() {
+        return String::new();
+    }
+    let text = unsafe { CStr::from_ptr(value) }
+        .to_string_lossy()
+        .into_owned();
+    unsafe { capi::mnext_free_string(value) };
+    text
+}
+
+fn engine(path: &Path) -> *mut capi::Engine {
+    let learning = CString::new(path.to_str().expect("path")).expect("cstring");
+    let engine = capi::mnext_engine_new(
+        data_file("forms.bin").as_ptr(),
+        data_file("connection.bin").as_ptr(),
+        learning.as_ptr(),
+    );
+    assert!(!engine.is_null());
+    engine
+}
+
+fn capi_analysis(engine: *mut capi::Engine, input: &str) -> *mut Analysis {
+    let input = CString::new(input).expect("cstring");
+    let analysis = unsafe { capi::mnext_analyze(engine, input.as_ptr()) };
+    assert!(!analysis.is_null());
+    analysis
+}
+
+fn capi_first(engine: *mut capi::Engine, analysis: *const Analysis) -> String {
+    take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, 0, 1) })
+}
+
+fn capi_learn_first(engine: *mut capi::Engine, input: &str, modern: &str) {
+    let analysis = capi_analysis(engine, input);
+    let count = unsafe { capi::mnext_candidate_count(analysis, 0) };
+    let mut found = false;
+    for candidate in 0..count {
+        let surface =
+            take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, candidate, 1) });
+        if surface == modern {
+            unsafe { capi::mnext_choose(engine, analysis, 0, candidate) };
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "{input}: {modern} がない");
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+}
+
+#[test]
+fn learning_picks_the_confirmed_reading_first() {
+    let directory = temp_dir("learning");
+    let learning = directory.join("learning.tsv");
+    let engine = engine(&learning);
+    let cases = [
+        ("manninn", "満員", "まんいん"),
+        ("ninni", "任意", "にんい"),
+        ("henni", "変異", "へんい"),
+        ("kinnenn", "禁煙", "きんえん"),
+        ("itimannenn", "一万円", "いちまんえん"),
+    ];
+    for (input, modern, reading) in cases {
+        capi_learn_first(engine, input, modern);
+        let saved = fs::read_to_string(&learning).expect("learning.tsv");
+        assert!(
+            saved.contains(&format!("{reading}\t{modern}\t")),
+            "{reading}\t{modern}: {saved}"
+        );
+        let analysis = capi_analysis(engine, input);
+        assert_eq!(capi_first(engine, analysis), modern, "{input}");
+        unsafe { capi::mnext_analysis_free(analysis) };
+    }
+
+    let analysis = capi_analysis(engine, "henni");
+    let count = unsafe { capi::mnext_candidate_count(analysis, 0) };
+    for candidate in 0..count {
+        let surface =
+            take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, candidate, 1) });
+        if surface == "変" {
+            unsafe { capi::mnext_choose(engine, analysis, 0, candidate) };
+            break;
+        }
+    }
+    unsafe { capi::mnext_learn(engine, analysis) };
+    let text = take(unsafe { capi::mnext_text(engine, analysis, 1) });
+    assert_eq!(text, "変に");
+    unsafe { capi::mnext_analysis_free(analysis) };
+
+    let analysis = capi_analysis(engine, "henni");
+    assert_eq!(capi_first(engine, analysis), "変");
+    unsafe { capi::mnext_analysis_free(analysis) };
+
+    for (input, modern, other) in [
+        ("manninn", "満員", "万人"),
+        ("ninni", "任意", "人"),
+        ("henni", "変異", "変"),
+        ("kinnenn", "禁煙", "近年"),
+    ] {
+        for _ in 0..2 {
+            capi_learn_first(engine, input, modern);
+        }
+        let analysis = capi_analysis(engine, input);
+        let count = unsafe { capi::mnext_candidate_count(analysis, 0) };
+        let surfaces: Vec<String> = (0..count)
+            .map(|candidate| {
+                take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, candidate, 1) })
+            })
+            .collect();
+        assert!(
+            surfaces.contains(&other.to_string()),
+            "{input}: {surfaces:?}"
+        );
+        unsafe { capi::mnext_analysis_free(analysis) };
+    }
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn display_reading_uses_the_dictionary() {
+    let data = data();
+    let cases = [
+        ("hannei", "はんえい"),
+        ("onna", "おんな"),
+        ("konnichiha", "こんにちは"),
+        ("hann", "はん"),
+    ];
+    for (input, expected) in cases {
+        let state =
+            selected_reading(&data.lexicon, input, &data.connection, &NoPreference).expect(input);
+        assert_eq!(state.reading, expected, "{input}");
+    }
+    assert_eq!(text(&analyzed("han'ei"), Profile::Kyu), "反映");
+}
