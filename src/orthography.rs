@@ -5,20 +5,39 @@ use std::path::Path;
 type Forms = (Option<String>, Option<String>);
 
 pub fn derive(directory: &Path, reading: &str, modern: &str) -> (String, String) {
-    let ortho = read_ortho(&directory.join("ortho.tsv"));
-    let chars = read_chars(&directory.join("chars.tsv"));
+    Orthography::load(directory).derive(reading, modern)
+}
 
-    let key = (reading.to_string(), modern.to_string());
-    let mut forms = ortho.by_key.get(&key).cloned().unwrap_or_default();
-    if forms.0.is_none() && forms.1.is_none() {
-        if let Some(surface) = ortho.by_surface.get(modern) {
-            forms = surface.clone();
+pub struct Orthography {
+    ortho: Ortho,
+    chars: Chars,
+}
+
+impl Orthography {
+    pub fn load(directory: &Path) -> Self {
+        Orthography {
+            ortho: read_ortho(&directory.join("ortho.tsv")),
+            chars: read_chars(&directory.join("chars.tsv")),
         }
     }
 
-    let kyu = forms.0.unwrap_or_else(|| substitute(modern, &chars.kyu));
-    let maruya = forms.1.unwrap_or_else(|| substitute(modern, &chars.maruya));
-    (kyu, maruya)
+    pub fn derive(&self, reading: &str, modern: &str) -> (String, String) {
+        let key = (reading.to_string(), modern.to_string());
+        let mut forms = self.ortho.by_key.get(&key).cloned().unwrap_or_default();
+        if forms.0.is_none() && forms.1.is_none() {
+            if let Some(surface) = self.ortho.by_surface.get(modern) {
+                forms = surface.clone();
+            }
+        }
+
+        let kyu = forms
+            .0
+            .unwrap_or_else(|| substitute(modern, &self.chars.kyu));
+        let maruya = forms
+            .1
+            .unwrap_or_else(|| substitute(modern, &self.chars.maruya));
+        (kyu, maruya)
+    }
 }
 
 #[derive(Default)]

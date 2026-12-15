@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use mnext::analysis::{analyze, analyze_input, Analysis};
+use mnext::analysis::{analyze, analyze_input, analyze_single, Analysis, KanaStyle};
 use mnext::connection::Connection;
 use mnext::convert::{best_path, word_surface, NoPreference};
 use mnext::learning::Learning;
@@ -339,17 +339,71 @@ fn unknown_segment_has_its_own_candidates() {
     let data = data();
     let analysis = analyze(&data.lexicon, "ゔゔきょう", &data.connection, &NoPreference).unwrap();
     assert_eq!(analysis.segment_count(), 2);
-    assert_eq!(analysis.candidate_count(0), 1);
+    assert_eq!(analysis.candidate_count(0), 2);
     assert_eq!(
         analysis
             .candidate_surface(&data.lexicon, 0, 0, Profile::Kyu)
             .unwrap(),
         "ヴヴ"
     );
+    assert_eq!(
+        analysis
+            .candidate_surface(&data.lexicon, 0, 1, Profile::Kyu)
+            .unwrap(),
+        "ゔゔ"
+    );
     assert!(analysis.candidate_count(1) > 1);
     assert!(analysis
         .text(&data.lexicon, Profile::Kyu)
         .starts_with("ヴヴ"));
+}
+
+#[test]
+fn literal_kana_candidates_follow_dictionary_candidates() {
+    let data = data();
+    let analysis = analyze(&data.lexicon, "ご", &data.connection, &NoPreference).unwrap();
+    let moderns: Vec<String> = analysis.candidates[0]
+        .iter()
+        .map(|&word| mnext::convert::word_modern(&data.lexicon, word, "ご"))
+        .collect();
+    assert_eq!(
+        moderns.iter().filter(|modern| *modern == "ゴ").count(),
+        1,
+        "{moderns:?}"
+    );
+    assert_eq!(
+        moderns.iter().filter(|modern| *modern == "ご").count(),
+        1,
+        "{moderns:?}"
+    );
+
+    let nyanko = analyze(&data.lexicon, "にゃんこ", &data.connection, &NoPreference).unwrap();
+    let hiragana = (0..nyanko.candidate_count(0))
+        .filter(|&index| {
+            nyanko
+                .candidate_surface(&data.lexicon, 0, index, Profile::Gendai)
+                .unwrap()
+                == "にゃんこ"
+        })
+        .count();
+    assert_eq!(hiragana, 1);
+
+    let digits = analyze(&data.lexicon, "123", &data.connection, &NoPreference).unwrap();
+    let surfaces: Vec<String> = (0..digits.candidate_count(0))
+        .filter_map(|index| digits.candidate_surface(&data.lexicon, 0, index, Profile::Kyu))
+        .collect();
+    assert_eq!(surfaces, ["123", "１２３", "一二三", "百二十三"]);
+}
+
+#[test]
+fn duplicate_moderns_keep_their_old_kana_forms() {
+    let data = data();
+    let analysis = analyze_single(&data.lexicon, "うえ", &data.connection, &NoPreference).unwrap();
+    let surfaces: Vec<String> = (0..analysis.candidate_count(0))
+        .filter_map(|index| analysis.candidate_surface(&data.lexicon, 0, index, Profile::Kyu))
+        .collect();
+    assert!(surfaces.contains(&"うへ".to_string()), "{surfaces:?}");
+    assert!(surfaces.contains(&"うゑ".to_string()), "{surfaces:?}");
 }
 
 fn resize(analysis: &mut Analysis, delta: isize) {
@@ -458,6 +512,44 @@ fn learning_promotes_a_literal_choice() {
 }
 
 #[test]
+fn resizing_right_takes_a_whole_next_segment() {
+    let data = data();
+    let mut analysis = analyze(&data.lexicon, "にゃんご", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 2);
+    resize(&mut analysis, 1);
+    assert_eq!(analysis.segment_count(), 1);
+    assert_eq!(
+        (analysis.segments[0].begin, analysis.segments[0].end),
+        (0, 12)
+    );
+    let modern: Vec<String> = (0..analysis.candidate_count(0))
+        .filter_map(|index| analysis.candidate_surface(&data.lexicon, 0, index, Profile::Gendai))
+        .collect();
+    assert_eq!(modern, ["ニャンゴ", "にゃんご"]);
+    let kyu: Vec<String> = (0..analysis.candidate_count(0))
+        .filter_map(|index| analysis.candidate_surface(&data.lexicon, 0, index, Profile::Kyu))
+        .collect();
+    assert_eq!(kyu, ["ニャンゴ", "にやんご"]);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "ニャンゴ");
+}
+
+#[test]
+fn whole_analysis_can_be_switched_to_kana() {
+    let data = data();
+    let mut keiki = analyze(&data.lexicon, "けいき", &data.connection, &NoPreference).unwrap();
+    assert!(keiki.choose_kana(&data.lexicon, 0, KanaStyle::Katakana));
+    assert_eq!(keiki.text(&data.lexicon, Profile::Kyu), "ケイキ");
+
+    let mut single =
+        analyze_single(&data.lexicon, "にゃんご", &data.connection, &NoPreference).unwrap();
+    assert_eq!(single.segment_count(), 1);
+    assert!(single.choose_kana(&data.lexicon, 0, KanaStyle::Katakana));
+    assert_eq!(single.text(&data.lexicon, Profile::Kyu), "ニャンゴ");
+    assert!(single.choose_kana(&data.lexicon, 0, KanaStyle::Hiragana));
+    assert_eq!(single.text(&data.lexicon, Profile::Kyu), "にやんご");
+}
+
+#[test]
 fn boundary_resize_clamps_at_the_edges() {
     let data = data();
     let mut analysis = analyze(
@@ -479,11 +571,12 @@ fn boundary_resize_clamps_at_the_edges() {
     assert_eq!(analysis.segment_count(), 2);
     analysis.current = 0;
     resize(&mut analysis, 1);
+    assert_eq!(analysis.segment_count(), 1);
     assert_eq!(
         (analysis.segments[0].begin, analysis.segments[0].end),
-        (0, 9)
+        (0, 12)
     );
-    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "けふは");
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "教派");
 
     let mut analysis = analyze(&data.lexicon, "たしかに", &data.connection, &NoPreference).unwrap();
     assert_eq!(analysis.segment_count(), 2);

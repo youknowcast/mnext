@@ -225,6 +225,30 @@ public:
             return;
         }
 
+        if (key.sym() == FcitxKey_F6 || key.sym() == FcitxKey_F7) {
+            if (!analysis_) {
+                if (buffer_.empty()) {
+                    return;
+                }
+                const std::string reading = kana();
+                if (reading.empty()) {
+                    return;
+                }
+                analysis_ = mnext_analyze_single(engine_, reading.c_str());
+                if (!analysis_) {
+                    return;
+                }
+            }
+            if (key.sym() == FcitxKey_F7) {
+                mnext_choose_katakana(engine_, analysis_, mnext_current(analysis_));
+            } else {
+                mnext_choose_hiragana(engine_, analysis_, mnext_current(analysis_));
+            }
+            update(ic);
+            event.filterAndAccept();
+            return;
+        }
+
         if (key.sym() == FcitxKey_space) {
             if (!analysis_) {
                 if (buffer_.empty()) {

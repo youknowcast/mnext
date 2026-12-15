@@ -1,10 +1,11 @@
 #![allow(clippy::missing_safety_doc)]
 
-use crate::analysis::{analyze, analyze_input, Analysis};
+use crate::analysis::{analyze, analyze_input, analyze_single, Analysis, KanaStyle};
 use crate::config::Config;
 use crate::connection::Connection;
+use crate::convert::Word;
 use crate::eisu;
-use crate::learning::Learning;
+use crate::learning::{self, Learning};
 use crate::lexicon::Lexicon;
 use crate::predict;
 use crate::profile::Profile;
@@ -68,16 +69,22 @@ pub extern "C" fn mnext_engine_new(
     else {
         return null_mut();
     };
-    let (Ok(lexicon), Ok(connection)) = (
+    let (Ok(mut lexicon), Ok(connection)) = (
         Lexicon::load(Path::new(&forms)),
         Connection::load(Path::new(&connection)),
     ) else {
         return null_mut();
     };
+    let learning = Learning::load(learning.into());
+    for (reading, modern) in learning.pairs() {
+        if learning::qualifies(&lexicon, reading, modern) {
+            lexicon.add_learned(reading, modern);
+        }
+    }
     Box::into_raw(Box::new(Engine {
         lexicon,
         connection,
-        learning: Learning::load(learning.into()),
+        learning,
     }))
 }
 
@@ -213,6 +220,59 @@ pub unsafe extern "C" fn mnext_analyze_reading(
         return null_mut();
     };
     into_analysis(&*engine, &reading)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_analyze_single(
+    engine: *mut Engine,
+    reading: *const c_char,
+) -> *mut Analysis {
+    if engine.is_null() {
+        return null_mut();
+    }
+    let Some(reading) = text(reading) else {
+        return null_mut();
+    };
+    let engine = &*engine;
+    match analyze_single(
+        &engine.lexicon,
+        &reading,
+        &engine.connection,
+        &engine.learning,
+    ) {
+        Some(analysis) => Box::into_raw(Box::new(analysis)),
+        None => null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_choose_hiragana(
+    engine: *const Engine,
+    analysis: *mut Analysis,
+    segment: i32,
+) {
+    choose_kana(engine, analysis, segment, KanaStyle::Hiragana);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_choose_katakana(
+    engine: *const Engine,
+    analysis: *mut Analysis,
+    segment: i32,
+) {
+    choose_kana(engine, analysis, segment, KanaStyle::Katakana);
+}
+
+unsafe fn choose_kana(
+    engine: *const Engine,
+    analysis: *mut Analysis,
+    segment: i32,
+    style: KanaStyle,
+) {
+    if engine.is_null() || analysis.is_null() || segment < 0 {
+        return;
+    }
+    (&mut *analysis).choose_kana(&(*engine).lexicon, segment as usize, style);
 }
 
 #[no_mangle]
@@ -481,19 +541,30 @@ pub unsafe extern "C" fn mnext_text(
 }
 
 fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
-    let mut pairs = Vec::new();
+    let mut pairs: Vec<(String, String, bool)> = Vec::new();
     for position in 0..analysis.segment_count().min(last.saturating_add(1)) {
+        let Some(word) = analysis.word(position) else {
+            continue;
+        };
         let Some(modern) = analysis.candidate_modern(&engine.lexicon, position) else {
             continue;
         };
         let segment = &analysis.segments[position];
-        pairs.push((
-            analysis.reading[segment.begin..segment.end].to_string(),
-            modern,
-        ));
+        let reading = analysis.reading[segment.begin..segment.end].to_string();
+        match word {
+            Word::Hiragana | Word::Katakana => {
+                if learning::qualifies(&engine.lexicon, &reading, &modern) {
+                    pairs.push((reading, modern, true));
+                }
+            }
+            _ => pairs.push((reading, modern, false)),
+        }
     }
-    for (reading, modern) in pairs {
+    for (reading, modern, add_word) in pairs {
         engine.learning.record(&reading, &modern);
+        if add_word {
+            engine.lexicon.add_learned(&reading, &modern);
+        }
     }
 }
 

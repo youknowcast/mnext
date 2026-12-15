@@ -7,14 +7,13 @@ use crate::unknown;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Word {
     Known(usize),
-    Unknown,
     Symbol(&'static str),
     Number(number::Style),
+    Hiragana,
+    Katakana,
 }
 
 impl Word {
-    pub const UNKNOWN: Word = Word::Unknown;
-
     pub fn known(index: usize) -> Word {
         Word::Known(index)
     }
@@ -73,9 +72,20 @@ struct Node {
 pub fn word_surface(lexicon: &Lexicon, word: Word, reading: &str, profile: Profile) -> String {
     match word {
         Word::Known(index) => lexicon.surface(index, profile).to_string(),
-        Word::Unknown => unknown::surface(reading),
         Word::Symbol(surface) => surface.to_string(),
         Word::Number(style) => number::surface(reading, style),
+        Word::Hiragana => lexicon.hiragana_surface(reading, profile),
+        Word::Katakana => unknown::surface(reading),
+    }
+}
+
+pub fn word_modern(lexicon: &Lexicon, word: Word, reading: &str) -> String {
+    match word {
+        Word::Known(index) => lexicon.entry(index).modern.to_string(),
+        Word::Symbol(surface) => surface.to_string(),
+        Word::Number(style) => number::surface(reading, style),
+        Word::Hiragana => unknown::hiragana(reading),
+        Word::Katakana => unknown::surface(reading),
     }
 }
 
@@ -175,7 +185,7 @@ fn search(
             by_begin[begin].push(nodes.len());
             nodes.push(Node {
                 segment: Segment {
-                    word: Word::UNKNOWN,
+                    word: Word::Katakana,
                     begin,
                     end,
                     lid: unknown::GENERAL_NOUN_LID,
