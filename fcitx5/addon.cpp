@@ -226,10 +226,10 @@ public:
         }
 
         if (key.sym() == FcitxKey_F6 || key.sym() == FcitxKey_F7) {
-            if (buffer_.empty()) {
-                return;
-            }
             if (!analysis_) {
+                if (buffer_.empty()) {
+                    return;
+                }
                 const std::string reading = kana();
                 if (reading.empty()) {
                     return;

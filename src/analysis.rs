@@ -115,63 +115,62 @@ fn ordered_candidates(
     let span = &reading[segment.begin..segment.end];
     let previous = position.checked_sub(1).map(|index| segments[index]);
     let next = segments.get(position + 1).copied();
-    let legacy_unknown = segment.word == Word::UNKNOWN;
+    let mut scored: Vec<(u32, usize)> = Vec::new();
+    for index in lexicon.candidates(reading, segment.begin, segment.end) {
+        let entry = lexicon.entry(index);
+        let candidate = Segment {
+            word: Word::known(index),
+            begin: segment.begin,
+            end: segment.end,
+            lid: entry.lid,
+            rid: entry.rid,
+        };
+        let mut cost = entry
+            .cost
+            .saturating_sub(preference.bonus(span, entry.modern));
+        cost += scorer.connect(previous, candidate);
+        match next {
+            Some(following) => cost += scorer.connect(Some(candidate), following),
+            None => cost += scorer.finish(Some(candidate)),
+        }
+        scored.push((cost, index));
+    }
+    scored.sort_by_key(|(cost, index)| (*cost, *index));
+
     let mut result: Vec<Word> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    let mut add = |word: Word| {
+    for (_, index) in scored {
+        let word = Word::known(index);
+        seen.push(word_modern(lexicon, word, span));
+        result.push(word);
+    }
+    let has_dictionary = !result.is_empty();
+    let mut add_kana = |word: Word| {
         let modern = word_modern(lexicon, word, span);
         if !seen.contains(&modern) {
             seen.push(modern);
             result.push(word);
         }
     };
-
-    if !legacy_unknown {
-        let mut scored: Vec<(u32, usize)> = Vec::new();
-        for index in lexicon.candidates(reading, segment.begin, segment.end) {
-            let entry = lexicon.entry(index);
-            let candidate = Segment {
-                word: Word::known(index),
-                begin: segment.begin,
-                end: segment.end,
-                lid: entry.lid,
-                rid: entry.rid,
-            };
-            let mut cost = entry
-                .cost
-                .saturating_sub(preference.bonus(span, entry.modern));
-            cost += scorer.connect(previous, candidate);
-            match next {
-                Some(following) => cost += scorer.connect(Some(candidate), following),
-                None => cost += scorer.finish(Some(candidate)),
-            }
-            scored.push((cost, index));
-        }
-        scored.sort_by_key(|(cost, index)| (*cost, *index));
-        let has_dictionary = !scored.is_empty();
-        for (_, index) in scored {
-            add(Word::known(index));
-        }
-        if span.chars().any(unknown::is_kana) {
-            let kana = if has_dictionary {
-                [Word::Hiragana, Word::Katakana]
-            } else {
-                [Word::Katakana, Word::Hiragana]
-            };
-            for word in kana {
-                add(word);
-            }
+    if span.chars().any(unknown::is_kana) {
+        let kana = if has_dictionary {
+            [Word::Hiragana, Word::Katakana]
+        } else {
+            [Word::Katakana, Word::Hiragana]
+        };
+        for word in kana {
+            add_kana(word);
         }
     }
 
     let mut literals = literal_candidates(span, preference);
     literals.sort_by_key(|(_, cost)| *cost);
     for (word, _) in literals {
-        add(word);
+        result.push(word);
     }
 
     if result.is_empty() {
-        result.push(Word::UNKNOWN);
+        result.push(Word::Katakana);
     }
     result
 }
@@ -230,7 +229,6 @@ impl Analysis {
     pub fn candidate_modern(&self, lexicon: &Lexicon, segment: usize) -> Option<String> {
         match self.word(segment)? {
             Word::Known(index) => Some(lexicon.entry(index).modern.to_string()),
-            Word::Unknown => None,
             word => Some(word_surface(
                 lexicon,
                 word,
@@ -315,12 +313,6 @@ impl Analysis {
         };
         self.choices[segment] = index;
         true
-    }
-
-    pub fn choose_all_kana(&mut self, lexicon: &Lexicon, style: KanaStyle) {
-        for segment in 0..self.segment_count() {
-            self.choose_kana(lexicon, segment, style);
-        }
     }
 
     pub fn choose(&mut self, segment: usize, candidate: usize) {

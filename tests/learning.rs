@@ -125,28 +125,54 @@ fn a_wrong_katakana_choice_does_not_beat_kyouha() {
 }
 
 #[test]
-fn confirming_a_known_reading_in_katakana_adds_no_learning_row() {
-    let directory = temp_dir("known");
+fn a_known_kana_word_is_learned_when_confirmed_three_times() {
+    let directory = temp_dir("known-kana");
     let learning = directory.join("learning.tsv");
     let engine = new_engine(&learning);
 
-    let analysis = analyze(engine, "keiki");
-    let segments = unsafe { capi::mnext_segment_count(analysis) };
-    for segment in 0..segments {
-        unsafe { capi::mnext_choose_katakana(engine, analysis, segment) };
+    for _ in 0..3 {
+        let analysis = analyze(engine, "nyanko");
+        unsafe { capi::mnext_choose_katakana(engine, analysis, 0) };
+        let surface = take(unsafe { capi::mnext_surface(engine, analysis, 0, 0) });
+        assert_eq!(surface, "ニャンコ");
+        unsafe { capi::mnext_learn(engine, analysis) };
+        unsafe { capi::mnext_analysis_free(analysis) };
     }
-    assert_eq!(text(engine, analysis), "ケイキ");
-    unsafe { capi::mnext_learn(engine, analysis) };
-    unsafe { capi::mnext_analysis_free(analysis) };
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert!(saved.contains("にゃんこ\tニャンコ\t3"), "{saved}");
 
-    let rows = fs::read_to_string(&learning)
-        .map(|text| {
-            text.lines()
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                .count()
-        })
-        .unwrap_or(0);
-    assert_eq!(rows, 0);
+    let analysis = analyze(engine, "nyanko");
+    assert_eq!(text(engine, analysis), "ニャンコ");
+    unsafe { capi::mnext_analysis_free(analysis) };
     unsafe { capi::mnext_engine_free(engine) };
     fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_katakana_choice_without_a_dictionary_headword_does_not_win_once() {
+    for (input, reading) in [("kaigi", "かいぎ"), ("tabemono", "たべもの")] {
+        let directory = temp_dir(input);
+        let learning = directory.join("learning.tsv");
+        let engine = new_engine(&learning);
+
+        let before = analyze(engine, input);
+        let before_text = text(engine, before);
+        unsafe { capi::mnext_analysis_free(before) };
+
+        let analysis = analyze(engine, input);
+        let segments = unsafe { capi::mnext_segment_count(analysis) };
+        for segment in 0..segments {
+            unsafe { capi::mnext_choose_katakana(engine, analysis, segment) };
+        }
+        unsafe { capi::mnext_learn(engine, analysis) };
+        unsafe { capi::mnext_analysis_free(analysis) };
+        let saved = fs::read_to_string(&learning).expect("learning.tsv");
+        assert!(saved.contains(reading), "{reading}: {saved}");
+
+        let after = analyze(engine, input);
+        assert_eq!(text(engine, after), before_text, "{reading}");
+        unsafe { capi::mnext_analysis_free(after) };
+        unsafe { capi::mnext_engine_free(engine) };
+        fs::remove_dir_all(&directory).unwrap();
+    }
 }

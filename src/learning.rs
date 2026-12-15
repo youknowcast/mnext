@@ -78,10 +78,6 @@ pub fn qualifies(lexicon: &Lexicon, reading: &str, modern: &str) -> bool {
         && !lexicon.has_word(reading, modern)
 }
 
-pub fn is_read_as_kana(reading: &str, modern: &str) -> bool {
-    modern == unknown::hiragana(reading) || modern == unknown::surface(reading)
-}
-
 impl Preference for Learning {
     fn bonus(&self, reading: &str, modern: &str) -> u32 {
         let count = self

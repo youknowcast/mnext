@@ -557,16 +557,6 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
                     pairs.push((reading, modern, true));
                 }
             }
-            Word::Known(index) => {
-                let record = if engine.lexicon.is_learned_index(index) {
-                    true
-                } else {
-                    !learning::is_read_as_kana(&reading, &modern)
-                };
-                if record {
-                    pairs.push((reading, modern, false));
-                }
-            }
             _ => pairs.push((reading, modern, false)),
         }
     }

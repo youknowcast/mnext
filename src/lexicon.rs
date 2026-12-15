@@ -264,10 +264,6 @@ impl Lexicon {
         }
     }
 
-    pub fn is_learned_index(&self, index: usize) -> bool {
-        index >= self.entry_count + self.user.len()
-    }
-
     pub fn has_word(&self, reading: &str, modern: &str) -> bool {
         if let Some((first, count)) = self.find(reading) {
             for index in first..first + count {
