@@ -491,6 +491,28 @@ fn learning_promotes_a_literal_choice() {
 }
 
 #[test]
+fn resizing_right_takes_a_whole_next_segment() {
+    let data = data();
+    let mut analysis = analyze(&data.lexicon, "にゃんご", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.segment_count(), 2);
+    resize(&mut analysis, 1);
+    assert_eq!(analysis.segment_count(), 1);
+    assert_eq!(
+        (analysis.segments[0].begin, analysis.segments[0].end),
+        (0, 12)
+    );
+    let modern: Vec<String> = (0..analysis.candidate_count(0))
+        .filter_map(|index| analysis.candidate_surface(&data.lexicon, 0, index, Profile::Gendai))
+        .collect();
+    assert_eq!(modern, ["ニャンゴ", "にゃんご"]);
+    let kyu: Vec<String> = (0..analysis.candidate_count(0))
+        .filter_map(|index| analysis.candidate_surface(&data.lexicon, 0, index, Profile::Kyu))
+        .collect();
+    assert_eq!(kyu, ["ニャンゴ", "にやんご"]);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "ニャンゴ");
+}
+
+#[test]
 fn boundary_resize_clamps_at_the_edges() {
     let data = data();
     let mut analysis = analyze(
@@ -512,11 +534,12 @@ fn boundary_resize_clamps_at_the_edges() {
     assert_eq!(analysis.segment_count(), 2);
     analysis.current = 0;
     resize(&mut analysis, 1);
+    assert_eq!(analysis.segment_count(), 1);
     assert_eq!(
         (analysis.segments[0].begin, analysis.segments[0].end),
-        (0, 9)
+        (0, 12)
     );
-    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "けふは");
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "教派");
 
     let mut analysis = analyze(&data.lexicon, "たしかに", &data.connection, &NoPreference).unwrap();
     assert_eq!(analysis.segment_count(), 2);

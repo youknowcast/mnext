@@ -318,7 +318,18 @@ impl Analysis {
                 None => return false,
             }
         };
-        if boundary <= begin || boundary >= next_end {
+        if boundary <= begin {
+            return false;
+        }
+        if step > 0 && boundary == next_end {
+            self.segments[position].end = next_end;
+            self.segments.remove(position + 1);
+            self.candidates.remove(position + 1);
+            self.choices.remove(position + 1);
+            self.refresh(lexicon, scorer, preference, position);
+            return true;
+        }
+        if boundary >= next_end {
             return false;
         }
         self.segments[position].end = boundary;
