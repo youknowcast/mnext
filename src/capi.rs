@@ -602,6 +602,9 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
             engine.lexicon.add_learned(&reading, &modern);
         }
     }
+    for joint in analysis.joints(last.saturating_add(1)) {
+        engine.learning.record(&joint, "");
+    }
 }
 
 #[no_mangle]

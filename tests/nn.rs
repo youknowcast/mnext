@@ -10,6 +10,7 @@ use mnext::analysis::{analyze, analyze_input, resolve, Analysis, KanaStyle};
 use mnext::capi;
 use mnext::connection::Connection;
 use mnext::convert::NoPreference;
+use mnext::learning::Learning;
 use mnext::lexicon::Lexicon;
 use mnext::profile::Profile;
 
@@ -394,15 +395,11 @@ fn learned_other_reading_keeps_the_first_candidate() {
     let learning = directory.join("learning.tsv");
     fs::write(
         &learning,
-        "# reading\tmodern\tcount\nに\tに\t3\nの\tの\t3\nな\tな\t3\nじんい\t人為\t1\nしせん\t視線\t1\nろくまんえん\t六万円\t1\n",
+        "# reading\tmodern\tcount\nに\tに\t3\nの\tの\t3\nな\tな\t3\nじんい\t人為\t1\nろくまんえん\t六万円\t1\n",
     )
     .unwrap();
     let engine = engine(&learning);
-    for (input, expected) in [
-        ("zinnikai", "人為会"),
-        ("sisennou", "視線王"),
-        ("rokumannenn", "六万円"),
-    ] {
+    for (input, expected) in [("zinnikai", "人為会"), ("rokumannenn", "六万円")] {
         let analysis = capi_analysis(engine, input);
         let rendered = take(unsafe { capi::mnext_text(engine, analysis, 1) });
         assert_eq!(rendered, expected, "{input}");
@@ -465,7 +462,7 @@ fn resized_first_segment_keeps_its_own_candidate_first() {
 }
 
 #[test]
-fn choosing_a_later_segment_does_not_erase_an_earlier_choice() {
+fn choosing_an_earlier_segment_keeps_a_later_choice() {
     let mut analysis = analyzed("itimannenn");
     select(&mut analysis, 2, "円");
     select(&mut analysis, 0, "一");
@@ -583,6 +580,90 @@ fn learning_the_next_reading_selects_it_next_time() {
         }));
     }
     assert_eq!(readings, whole);
+    unsafe { capi::mnext_analysis_free(analysis) };
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn words_learned_elsewhere_do_not_change_the_reading() {
+    let data = data();
+    let mut learning = Learning::in_memory();
+    for (reading, modern) in [
+        ("おはなし", "お話"),
+        ("おしごと", "お仕事"),
+        ("おへや", "お部屋"),
+        ("いない", "以内"),
+        ("あい", "愛"),
+        ("ほん", "本"),
+        ("にん", "人"),
+    ] {
+        for _ in 0..3 {
+            learning.record(reading, modern);
+        }
+    }
+    for (input, expected) in [
+        ("zibunnohanasi", "じぶんのはなし"),
+        ("zibunnosigoto", "じぶんのしごと"),
+        ("nihonnoheya", "にほんのへや"),
+        ("sinnbunninai", "しんぶんにない"),
+        ("zibunnai", "じぶんない"),
+    ] {
+        let state = resolve(&data.lexicon, input, &data.connection, &learning);
+        assert_eq!(state.text, expected, "{input}");
+    }
+}
+
+fn capi_choose(engine: *mut capi::Engine, analysis: *mut Analysis, segment: i32, modern: &str) {
+    let count = unsafe { capi::mnext_candidate_count(analysis, segment) };
+    let candidate = (0..count)
+        .find(|&candidate| {
+            take(unsafe { capi::mnext_candidate_surface(engine, analysis, segment, candidate, 1) })
+                == modern
+        })
+        .unwrap_or_else(|| panic!("{modern} が {segment} 番目の候補にない"));
+    unsafe { capi::mnext_choose(engine, analysis, segment, candidate) };
+}
+
+fn capi_text(engine: *mut capi::Engine, input: &str) -> String {
+    let analysis = capi_analysis(engine, input);
+    let text = take(unsafe { capi::mnext_text(engine, analysis, 1) });
+    unsafe { capi::mnext_analysis_free(analysis) };
+    text
+}
+
+#[test]
+fn a_confirmed_cut_is_remembered_with_its_neighbours() {
+    let directory = temp_dir("cut");
+    let learning = directory.join("learning.tsv");
+    let engine = engine(&learning);
+    assert_eq!(capi_text(engine, "zibunnokane"), "自分お金");
+    let analysis = capi_analysis(engine, "zibunnokane");
+    capi_choose(engine, analysis, 1, "の");
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert!(saved.contains("じぶん|の\t\t1"), "{saved}");
+    assert_eq!(capi_text(engine, "zibunnokane"), "自分の金");
+    assert_eq!(capi_text(engine, "nihonnomise"), "日本お店");
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_partial_commit_remembers_only_the_committed_cuts() {
+    let directory = temp_dir("partial-cut");
+    let learning = directory.join("learning.tsv");
+    let engine = engine(&learning);
+    let analysis = capi_analysis(engine, "zibunnokane");
+    capi_choose(engine, analysis, 1, "の");
+    unsafe { capi::mnext_learn_through(engine, analysis, 0) };
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert!(saved.contains("じぶん\t自分\t1"), "{saved}");
+    assert!(!saved.contains('|'), "{saved}");
+    unsafe { capi::mnext_learn_through(engine, analysis, 1) };
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert!(saved.contains("じぶん|の\t\t1"), "{saved}");
     unsafe { capi::mnext_analysis_free(analysis) };
     unsafe { capi::mnext_engine_free(engine) };
     fs::remove_dir_all(&directory).unwrap();

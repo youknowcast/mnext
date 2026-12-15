@@ -35,11 +35,22 @@ pub struct Segment {
     pub rid: u16,
 }
 
+pub struct Joint {
+    pub begin: usize,
+    pub tail: usize,
+    pub end: usize,
+    pub bonus: u32,
+}
+
 pub trait Preference {
     fn bonus(&self, reading: &str, modern: &str) -> u32;
 
     fn bonus_at(&self, reading: &str, begin: usize, end: usize, modern: &str) -> u32 {
         self.bonus(&reading[begin..end], modern)
+    }
+
+    fn joints(&self) -> &[Joint] {
+        &[]
     }
 }
 
@@ -149,7 +160,16 @@ pub fn best_path_after(
     }
     [false, true].into_iter().find_map(|with_unknown| {
         let (nodes, by_begin) = lattice(lexicon, reading, start, preference, with_unknown);
-        search(&nodes, &by_begin, left, start, reading.len(), scorer)
+        let joints = preference.joints();
+        search(
+            &nodes,
+            &by_begin,
+            left,
+            start,
+            reading.len(),
+            scorer,
+            joints,
+        )
     })
 }
 
@@ -269,21 +289,31 @@ fn search(
     start: usize,
     length: usize,
     scorer: &dyn Scorer,
+    joints: &[Joint],
 ) -> Option<(Vec<Segment>, u32)> {
     let mut best: Vec<u32> = vec![u32::MAX; nodes.len()];
     let mut from: Vec<Option<usize>> = vec![None; nodes.len()];
     let mut by_end: Vec<Vec<usize>> = vec![Vec::new(); length + 1];
 
     for begin in start..=length {
+        let here: Vec<&Joint> = joints.iter().filter(|joint| joint.tail == begin).collect();
+        let step = |before: u32, left: Option<Segment>, node: Node| {
+            let bonus = here
+                .iter()
+                .find(|joint| {
+                    joint.end == node.segment.end
+                        && left.is_some_and(|left| left.begin == joint.begin)
+                })
+                .map_or(0, |joint| joint.bonus);
+            (before + node.cost + scorer.connect(left, node.segment)).saturating_sub(bonus)
+        };
         for index in by_begin[begin].clone() {
             let node = nodes[index];
             if begin == start {
-                best[index] = node.cost + scorer.connect(left, node.segment);
+                best[index] = step(0, left, node);
             } else {
                 for previous in by_end[begin].clone() {
-                    let cost = best[previous]
-                        + node.cost
-                        + scorer.connect(Some(nodes[previous].segment), node.segment);
+                    let cost = step(best[previous], Some(nodes[previous].segment), node);
                     if cost < best[index] {
                         best[index] = cost;
                         from[index] = Some(previous);

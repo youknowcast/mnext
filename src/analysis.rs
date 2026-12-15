@@ -1,6 +1,6 @@
 use crate::convert::{
-    best_path_after, best_path_with_cost, word_modern, word_surface, Preference, Scorer, Segment,
-    Tails, Word,
+    best_path_after, best_path_with_cost, word_modern, word_surface, Joint, Preference, Scorer,
+    Segment, Tails, Word,
 };
 use crate::lexicon::Lexicon;
 use crate::number;
@@ -10,6 +10,7 @@ use crate::symbols;
 use crate::unknown;
 
 const OTHER_READING_LIMIT: u32 = 3_000;
+const JOINT_LIMIT: usize = 8;
 
 pub struct Analysis {
     pub reading: String,
@@ -54,11 +55,8 @@ fn analyze_reading(
     scorer: &dyn Scorer,
     preference: &dyn Preference,
 ) -> Option<Analysis> {
-    let near = Near {
-        preference,
-        tails: &state.tails,
-    };
-    let (segments, cost) = best_path_with_cost(lexicon, &state.text, scorer, &near)?;
+    let learned = Learned::new(&state, preference);
+    let (segments, cost) = best_path_with_cost(lexicon, &state.text, scorer, &learned)?;
     let mut analysis = Analysis {
         reading: state.text.clone(),
         segments,
@@ -80,11 +78,8 @@ pub fn resolve(
     preference: &dyn Preference,
 ) -> Reading {
     let cost = |reading: &Reading| {
-        let near = Near {
-            preference,
-            tails: &reading.tails,
-        };
-        best_path_with_cost(lexicon, &reading.text, scorer, &near)
+        let learned = Learned::new(reading, preference);
+        best_path_with_cost(lexicon, &reading.text, scorer, &learned)
             .map_or(u32::MAX, |(_, cost)| cost)
     };
     let mut reading = Reading::new(input, Vec::new());
@@ -99,29 +94,60 @@ pub fn resolve(
     reading
 }
 
-struct Near<'a> {
-    preference: &'a dyn Preference,
-    tails: &'a [usize],
+fn joint(before: &str, after: &str) -> String {
+    format!("{before}|{after}")
 }
 
-impl Preference for Near<'_> {
+struct Learned<'a> {
+    preference: &'a dyn Preference,
+    tails: &'a [usize],
+    joints: Vec<Joint>,
+}
+
+impl<'a> Learned<'a> {
+    fn new(reading: &'a Reading, preference: &'a dyn Preference) -> Self {
+        let mut joints = Vec::new();
+        for &tail in &reading.tails {
+            let (before, after) = reading.text.split_at(tail);
+            for (begin, _) in before.char_indices().rev().take(JOINT_LIMIT) {
+                for (at, value) in after.char_indices().take(JOINT_LIMIT) {
+                    let next = at + value.len_utf8();
+                    let bonus = preference.bonus(&joint(&before[begin..], &after[..next]), "");
+                    if bonus > 0 {
+                        let end = tail + next;
+                        joints.push(Joint {
+                            begin,
+                            tail,
+                            end,
+                            bonus,
+                        });
+                    }
+                }
+            }
+        }
+        Learned {
+            preference,
+            tails: &reading.tails,
+            joints,
+        }
+    }
+}
+
+impl Preference for Learned<'_> {
     fn bonus(&self, _reading: &str, _modern: &str) -> u32 {
         0
     }
 
     fn bonus_at(&self, reading: &str, begin: usize, end: usize, modern: &str) -> u32 {
-        let span = &reading[begin..end];
-        let near = self.tails.iter().any(|&tail| {
-            begin < tail && tail <= end
-                || begin == tail
-                    && modern != span
-                    && modern.chars().any(|value| !unknown::is_kana(value))
-        });
-        if near {
-            self.preference.bonus(span, modern)
+        if self.tails.iter().any(|&tail| begin < tail && tail < end) {
+            self.preference.bonus(&reading[begin..end], modern)
         } else {
             0
         }
+    }
+
+    fn joints(&self) -> &[Joint] {
+        &self.joints
     }
 }
 
@@ -327,6 +353,19 @@ impl Analysis {
         }
     }
 
+    pub fn joints(&self, count: usize) -> Vec<String> {
+        self.segments[..count.min(self.segments.len())]
+            .windows(2)
+            .filter(|pair| self.state.tails.contains(&pair[1].begin))
+            .map(|pair| {
+                joint(
+                    &self.reading[pair[0].begin..pair[0].end],
+                    &self.reading[pair[1].begin..pair[1].end],
+                )
+            })
+            .collect()
+    }
+
     pub fn remaining_reading(&self) -> &str {
         match self.segments.get(self.current) {
             Some(position) => &self.reading[position.end..],
@@ -434,12 +473,9 @@ impl Analysis {
         self.candidates.truncate(segment + 1);
         self.origins.truncate(segment + 1);
         self.choices.truncate(segment + 1);
-        let near = Near {
-            preference,
-            tails: &self.state.tails,
-        };
+        let learned = Learned::new(&self.state, preference);
         let left = Some(origin.segment);
-        if let Some((rest, _)) = best_path_after(lexicon, &self.reading, left, scorer, &near) {
+        if let Some((rest, _)) = best_path_after(lexicon, &self.reading, left, scorer, &learned) {
             self.segments.extend(rest);
         }
         self.fill(lexicon, scorer, preference);
