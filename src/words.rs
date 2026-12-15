@@ -3,6 +3,7 @@ use std::io;
 use std::path::Path;
 
 pub const COST: u32 = 100;
+pub const LEARNED_COST: u32 = 8_000;
 pub const LID: u16 = 1851;
 pub const RID: u16 = 1851;
 

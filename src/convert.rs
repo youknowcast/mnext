@@ -10,6 +10,8 @@ pub enum Word {
     Unknown,
     Symbol(&'static str),
     Number(number::Style),
+    Hiragana,
+    Katakana,
 }
 
 impl Word {
@@ -76,6 +78,19 @@ pub fn word_surface(lexicon: &Lexicon, word: Word, reading: &str, profile: Profi
         Word::Unknown => unknown::surface(reading),
         Word::Symbol(surface) => surface.to_string(),
         Word::Number(style) => number::surface(reading, style),
+        Word::Hiragana => lexicon.hiragana_surface(reading, profile),
+        Word::Katakana => unknown::surface(reading),
+    }
+}
+
+pub fn word_modern(lexicon: &Lexicon, word: Word, reading: &str) -> String {
+    match word {
+        Word::Known(index) => lexicon.entry(index).modern.to_string(),
+        Word::Unknown => unknown::surface(reading),
+        Word::Symbol(surface) => surface.to_string(),
+        Word::Number(style) => number::surface(reading, style),
+        Word::Hiragana => unknown::hiragana(reading),
+        Word::Katakana => unknown::surface(reading),
     }
 }
 

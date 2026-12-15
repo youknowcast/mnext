@@ -352,6 +352,39 @@ fn unknown_segment_has_its_own_candidates() {
         .starts_with("ヴヴ"));
 }
 
+#[test]
+fn literal_kana_candidates_follow_dictionary_candidates() {
+    let data = data();
+    let analysis = analyze(&data.lexicon, "ご", &data.connection, &NoPreference).unwrap();
+    let moderns: Vec<String> = analysis.candidates[0]
+        .iter()
+        .map(|&word| mnext::convert::word_modern(&data.lexicon, word, "ご"))
+        .collect();
+    assert!(moderns.contains(&"ゴ".to_string()), "{moderns:?}");
+    assert!(moderns.contains(&"ご".to_string()), "{moderns:?}");
+    let mut unique = moderns.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), moderns.len(), "{moderns:?}");
+
+    let nyanko = analyze(&data.lexicon, "にゃんこ", &data.connection, &NoPreference).unwrap();
+    let hiragana = (0..nyanko.candidate_count(0))
+        .filter(|&index| {
+            nyanko
+                .candidate_surface(&data.lexicon, 0, index, Profile::Gendai)
+                .unwrap()
+                == "にゃんこ"
+        })
+        .count();
+    assert_eq!(hiragana, 1);
+
+    let digits = analyze(&data.lexicon, "123", &data.connection, &NoPreference).unwrap();
+    let surfaces: Vec<String> = (0..digits.candidate_count(0))
+        .filter_map(|index| digits.candidate_surface(&data.lexicon, 0, index, Profile::Kyu))
+        .collect();
+    assert_eq!(surfaces, ["123", "１２３", "一二三", "百二十三"]);
+}
+
 fn resize(analysis: &mut Analysis, delta: isize) {
     let data = data();
     analysis.resize(&data.lexicon, &data.connection, &NoPreference, delta);

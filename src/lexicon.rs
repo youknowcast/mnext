@@ -1,6 +1,8 @@
 use crate::markedness::Projection;
+use crate::orthography::Orthography;
 use crate::profile::Profile;
 use crate::symbols;
+use crate::unknown;
 use crate::words::{self, UserWord};
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -29,7 +31,9 @@ pub struct Lexicon {
     index_at: usize,
     string_at: usize,
     user: Vec<UserWord>,
+    learned: Vec<UserWord>,
     projection: Projection,
+    orthography: Orthography,
 }
 
 impl Lexicon {
@@ -67,6 +71,7 @@ impl Lexicon {
             return Err(invalid("文字列の位置が範囲外"));
         }
         std::str::from_utf8(&bytes[string_at..]).map_err(|_| invalid("文字列が UTF-8 でない"))?;
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
         let user = if user_words {
             words::load(&path.with_file_name("words.tsv"))
         } else {
@@ -80,7 +85,9 @@ impl Lexicon {
             index_at,
             string_at,
             user,
+            learned: Vec::new(),
             projection,
+            orthography: Orthography::load(directory),
         })
     }
 
@@ -178,6 +185,12 @@ impl Lexicon {
                 visit(&word.reading, self.entry_count + position);
             }
         }
+        let learned_at = self.entry_count + self.user.len();
+        for (position, word) in self.learned.iter().enumerate() {
+            if word.reading.starts_with(prefix) {
+                visit(&word.reading, learned_at + position);
+            }
+        }
     }
 
     pub fn matches(&self, reading: &str, begin: usize) -> Vec<(usize, usize)> {
@@ -195,6 +208,12 @@ impl Lexicon {
                     for (position, word) in self.user.iter().enumerate() {
                         if word.reading.as_str() == span {
                             found.push((end, self.entry_count + position));
+                        }
+                    }
+                    let learned_at = self.entry_count + self.user.len();
+                    for (position, word) in self.learned.iter().enumerate() {
+                        if word.reading.as_str() == span {
+                            found.push((end, learned_at + position));
                         }
                     }
                 }
@@ -217,14 +236,21 @@ impl Lexicon {
 
     pub fn entry(&self, index: usize) -> Entry<'_> {
         if index >= self.entry_count {
-            let word = &self.user[index - self.entry_count];
+            let (word, cost) = if index - self.entry_count < self.user.len() {
+                (&self.user[index - self.entry_count], words::COST)
+            } else {
+                (
+                    &self.learned[index - self.entry_count - self.user.len()],
+                    words::LEARNED_COST,
+                )
+            };
             return Entry {
                 modern: &word.modern,
                 kyu: form(&word.kyu, &word.modern),
                 maruya: form(&word.maruya, &word.modern),
                 lid: words::LID,
                 rid: words::RID,
-                cost: words::COST,
+                cost,
             };
         }
         let at = self.entry_at + index * ENTRY_SIZE;
@@ -235,6 +261,36 @@ impl Lexicon {
             lid: self.u16(at + 24),
             rid: self.u16(at + 26),
             cost: self.u32(at + 28),
+        }
+    }
+
+    pub fn has_base_reading(&self, reading: &str) -> bool {
+        self.find(reading).is_some() || self.user.iter().any(|word| word.reading == reading)
+    }
+
+    pub fn add_learned(&mut self, reading: &str, modern: &str) {
+        if self
+            .learned
+            .iter()
+            .any(|word| word.reading == reading && word.modern == modern)
+        {
+            return;
+        }
+        let (kyu, maruya) = self.orthography.derive(reading, modern);
+        self.learned.push(UserWord {
+            reading: reading.to_string(),
+            modern: modern.to_string(),
+            kyu,
+            maruya,
+        });
+    }
+
+    pub fn hiragana_surface(&self, reading: &str, profile: Profile) -> String {
+        let modern = unknown::hiragana(reading);
+        match profile {
+            Profile::Gendai => modern,
+            Profile::Kyu => self.orthography.derive(reading, &modern).0,
+            Profile::Maruya => self.orthography.derive(reading, &modern).1,
         }
     }
 

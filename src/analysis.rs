@@ -1,10 +1,11 @@
 use crate::convert::{
-    best_path_with_cost, word_surface, NoPreference, Preference, Scorer, Segment, Word,
+    best_path_with_cost, word_modern, word_surface, NoPreference, Preference, Scorer, Segment, Word,
 };
 use crate::lexicon::Lexicon;
 use crate::number;
 use crate::profile::Profile;
 use crate::symbols;
+use crate::unknown;
 
 pub struct Analysis {
     pub reading: String,
@@ -70,9 +71,19 @@ fn ordered_candidates(
     let span = &reading[segment.begin..segment.end];
     let previous = position.checked_sub(1).map(|index| segments[index]);
     let next = segments.get(position + 1).copied();
-    let mut scored: Vec<(u32, u8, usize, Word)> = Vec::new();
+    let legacy_unknown = segment.word == Word::UNKNOWN;
+    let mut result: Vec<Word> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut add = |word: Word| {
+        let modern = word_modern(lexicon, word, span);
+        if !seen.contains(&modern) {
+            seen.push(modern);
+            result.push(word);
+        }
+    };
 
-    if segment.word != Word::UNKNOWN {
+    if !legacy_unknown {
+        let mut scored: Vec<(u32, usize)> = Vec::new();
         for index in lexicon.candidates(reading, segment.begin, segment.end) {
             let entry = lexicon.entry(index);
             let candidate = Segment {
@@ -90,19 +101,35 @@ fn ordered_candidates(
                 Some(following) => cost += scorer.connect(Some(candidate), following),
                 None => cost += scorer.finish(Some(candidate)),
             }
-            scored.push((cost, 0, index, Word::known(index)));
+            scored.push((cost, index));
+        }
+        scored.sort_by_key(|(cost, index)| (*cost, *index));
+        let has_dictionary = !scored.is_empty();
+        for (_, index) in scored {
+            add(Word::known(index));
+        }
+        if span.chars().any(unknown::is_kana) {
+            let kana = if has_dictionary {
+                [Word::Hiragana, Word::Katakana]
+            } else {
+                [Word::Katakana, Word::Hiragana]
+            };
+            for word in kana {
+                add(word);
+            }
         }
     }
 
-    for (order, (word, cost)) in literal_candidates(span, preference).into_iter().enumerate() {
-        scored.push((cost, 1, order, word));
+    let mut literals = literal_candidates(span, preference);
+    literals.sort_by_key(|(_, cost)| *cost);
+    for (word, _) in literals {
+        add(word);
     }
 
-    if scored.is_empty() {
-        return vec![Word::UNKNOWN];
+    if result.is_empty() {
+        result.push(Word::UNKNOWN);
     }
-    scored.sort_by_key(|(cost, kind, order, _)| (*cost, *kind, *order));
-    scored.into_iter().map(|(_, _, _, word)| word).collect()
+    result
 }
 
 const LITERAL_COST: u32 = 3_600;
