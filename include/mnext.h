@@ -24,6 +24,8 @@ char *mnext_convert(MnextEngineHandle *engine, const char *input, int profile);
 MnextAnalysisHandle *mnext_analyze(MnextEngineHandle *engine, const char *input);
 MnextAnalysisHandle *mnext_analyze_reading(MnextEngineHandle *engine,
                                            const char *reading);
+MnextAnalysisHandle *mnext_analyze_single(MnextEngineHandle *engine,
+                                          const char *reading);
 void mnext_analysis_free(MnextAnalysisHandle *analysis);
 
 MnextPredictionHandle *mnext_predict(MnextEngineHandle *engine,
@@ -43,6 +45,10 @@ int mnext_candidate_count(const MnextAnalysisHandle *analysis, int segment);
 int mnext_choice(const MnextAnalysisHandle *analysis, int segment);
 int mnext_current(const MnextAnalysisHandle *analysis);
 void mnext_choose(MnextAnalysisHandle *analysis, int segment, int candidate);
+void mnext_choose_hiragana(const MnextEngineHandle *engine,
+                           MnextAnalysisHandle *analysis, int segment);
+void mnext_choose_katakana(const MnextEngineHandle *engine,
+                           MnextAnalysisHandle *analysis, int segment);
 void mnext_cycle(MnextAnalysisHandle *analysis, int segment);
 void mnext_shift(MnextAnalysisHandle *analysis, int delta);
 void mnext_resize(MnextEngineHandle *engine, MnextAnalysisHandle *analysis,

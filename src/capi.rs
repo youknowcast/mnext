@@ -1,6 +1,6 @@
 #![allow(clippy::missing_safety_doc)]
 
-use crate::analysis::{analyze, analyze_input, Analysis};
+use crate::analysis::{analyze, analyze_input, analyze_single, Analysis, KanaStyle};
 use crate::config::Config;
 use crate::connection::Connection;
 use crate::eisu;
@@ -213,6 +213,59 @@ pub unsafe extern "C" fn mnext_analyze_reading(
         return null_mut();
     };
     into_analysis(&*engine, &reading)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_analyze_single(
+    engine: *mut Engine,
+    reading: *const c_char,
+) -> *mut Analysis {
+    if engine.is_null() {
+        return null_mut();
+    }
+    let Some(reading) = text(reading) else {
+        return null_mut();
+    };
+    let engine = &*engine;
+    match analyze_single(
+        &engine.lexicon,
+        &reading,
+        &engine.connection,
+        &engine.learning,
+    ) {
+        Some(analysis) => Box::into_raw(Box::new(analysis)),
+        None => null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_choose_hiragana(
+    engine: *const Engine,
+    analysis: *mut Analysis,
+    segment: i32,
+) {
+    choose_kana(engine, analysis, segment, KanaStyle::Hiragana);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mnext_choose_katakana(
+    engine: *const Engine,
+    analysis: *mut Analysis,
+    segment: i32,
+) {
+    choose_kana(engine, analysis, segment, KanaStyle::Katakana);
+}
+
+unsafe fn choose_kana(
+    engine: *const Engine,
+    analysis: *mut Analysis,
+    segment: i32,
+    style: KanaStyle,
+) {
+    if engine.is_null() || analysis.is_null() || segment < 0 {
+        return;
+    }
+    (&mut *analysis).choose_kana(&(*engine).lexicon, segment as usize, style);
 }
 
 #[no_mangle]

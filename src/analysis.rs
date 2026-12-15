@@ -57,6 +57,50 @@ pub fn analyze_input(
     best
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KanaStyle {
+    Hiragana,
+    Katakana,
+}
+
+pub fn analyze_single(
+    lexicon: &Lexicon,
+    reading: &str,
+    scorer: &dyn Scorer,
+    preference: &dyn Preference,
+) -> Option<Analysis> {
+    if reading.is_empty() {
+        return None;
+    }
+    let mut segment = Segment {
+        word: Word::Katakana,
+        begin: 0,
+        end: reading.len(),
+        lid: unknown::GENERAL_NOUN_LID,
+        rid: unknown::GENERAL_NOUN_RID,
+    };
+    let list = ordered_candidates(lexicon, reading, &[segment], 0, scorer, preference);
+    let head = *list.first()?;
+    segment.word = head;
+    if let Some(index) = head.index() {
+        let entry = lexicon.entry(index);
+        segment.lid = entry.lid;
+        segment.rid = entry.rid;
+    }
+    let cost = head
+        .index()
+        .map(|index| lexicon.entry(index).cost)
+        .unwrap_or(0);
+    Some(Analysis {
+        reading: reading.to_string(),
+        segments: vec![segment],
+        candidates: vec![list],
+        choices: vec![0],
+        current: 0,
+        cost,
+    })
+}
+
 fn ordered_candidates(
     lexicon: &Lexicon,
     reading: &str,
@@ -249,6 +293,34 @@ impl Analysis {
         (0..self.segment_count())
             .map(|segment| self.surface(lexicon, segment, profile))
             .collect()
+    }
+
+    pub fn choose_kana(&mut self, lexicon: &Lexicon, segment: usize, style: KanaStyle) -> bool {
+        let Some(position) = self.segments.get(segment) else {
+            return false;
+        };
+        let span = &self.reading[position.begin..position.end];
+        let target = match style {
+            KanaStyle::Hiragana => unknown::hiragana(span),
+            KanaStyle::Katakana => unknown::surface(span),
+        };
+        let Some(list) = self.candidates.get(segment) else {
+            return false;
+        };
+        let Some(index) = list
+            .iter()
+            .position(|&word| word_modern(lexicon, word, span) == target)
+        else {
+            return false;
+        };
+        self.choices[segment] = index;
+        true
+    }
+
+    pub fn choose_all_kana(&mut self, lexicon: &Lexicon, style: KanaStyle) {
+        for segment in 0..self.segment_count() {
+            self.choose_kana(lexicon, segment, style);
+        }
     }
 
     pub fn choose(&mut self, segment: usize, candidate: usize) {

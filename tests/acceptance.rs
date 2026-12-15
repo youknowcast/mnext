@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use mnext::analysis::{analyze, analyze_input, Analysis};
+use mnext::analysis::{analyze, analyze_input, analyze_single, Analysis, KanaStyle};
 use mnext::connection::Connection;
 use mnext::convert::{best_path, word_surface, NoPreference};
 use mnext::learning::Learning;
@@ -510,6 +510,30 @@ fn resizing_right_takes_a_whole_next_segment() {
         .collect();
     assert_eq!(kyu, ["ニャンゴ", "にやんご"]);
     assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "ニャンゴ");
+}
+
+#[test]
+fn whole_analysis_can_be_switched_to_kana() {
+    let data = data();
+    let mut analysis = analyze(&data.lexicon, "にゃんご", &data.connection, &NoPreference).unwrap();
+    analysis.choose_all_kana(&data.lexicon, KanaStyle::Katakana);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "ニャンゴ");
+
+    let mut analysis = analyze(&data.lexicon, "にゃんご", &data.connection, &NoPreference).unwrap();
+    analysis.choose_all_kana(&data.lexicon, KanaStyle::Hiragana);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "にやんご");
+
+    let mut keiki = analyze(&data.lexicon, "けいき", &data.connection, &NoPreference).unwrap();
+    assert!(keiki.choose_kana(&data.lexicon, 0, KanaStyle::Katakana));
+    assert_eq!(keiki.text(&data.lexicon, Profile::Kyu), "ケイキ");
+
+    let mut single =
+        analyze_single(&data.lexicon, "にゃんご", &data.connection, &NoPreference).unwrap();
+    assert_eq!(single.segment_count(), 1);
+    assert!(single.choose_kana(&data.lexicon, 0, KanaStyle::Katakana));
+    assert_eq!(single.text(&data.lexicon, Profile::Kyu), "ニャンゴ");
+    assert!(single.choose_kana(&data.lexicon, 0, KanaStyle::Hiragana));
+    assert_eq!(single.text(&data.lexicon, Profile::Kyu), "にやんご");
 }
 
 #[test]

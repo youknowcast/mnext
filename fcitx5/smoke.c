@@ -43,6 +43,18 @@ int main(void) {
     show_text(engine, analysis, "chosen");
 
     mnext_analysis_free(analysis);
+
+    MnextAnalysisHandle *single = mnext_analyze_single(engine, "にゃんご");
+    if (!single) {
+        fprintf(stderr, "1 文節に解析できない\n");
+        return 1;
+    }
+    mnext_choose_katakana(engine, single, 0);
+    show_text(engine, single, "katakana");
+    mnext_choose_hiragana(engine, single, 0);
+    show_text(engine, single, "hiragana");
+    mnext_analysis_free(single);
+
     mnext_engine_free(engine);
     return 0;
 }
