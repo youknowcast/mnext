@@ -58,6 +58,24 @@ fn text(engine: *mut capi::Engine, analysis: *const Analysis) -> String {
     take(unsafe { capi::mnext_text(engine, analysis, 0) })
 }
 
+fn converted(engine: *mut capi::Engine, input: &str) -> String {
+    let analysis = analyze(engine, input);
+    let text = text(engine, analysis);
+    unsafe { capi::mnext_analysis_free(analysis) };
+    text
+}
+
+fn confirm_last_candidate(engine: *mut capi::Engine, input: &str) -> String {
+    let analysis = analyze(engine, input);
+    let last = unsafe { capi::mnext_candidate_count(analysis, 0) } - 1;
+    unsafe { capi::mnext_choose(analysis, 0, last) };
+    assert_eq!(unsafe { capi::mnext_choice(analysis, 0) }, last);
+    let text = text(engine, analysis);
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+    text
+}
+
 #[test]
 fn a_confirmed_unknown_word_is_learned_immediately_and_after_reloading() {
     let directory = temp_dir("unknown");
@@ -91,6 +109,43 @@ fn a_confirmed_unknown_word_is_learned_immediately_and_after_reloading() {
     let analysis = analyze(engine, "nyango");
     assert_eq!(text(engine, analysis), "ニャンゴ");
     unsafe { capi::mnext_analysis_free(analysis) };
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_whole_katakana_candidate_is_learned_as_one_word() {
+    let directory = temp_dir("whole");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+
+    assert_eq!(confirm_last_candidate(engine, "nyango"), "ニャンゴ");
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert_eq!(saved, "# reading\tmodern\tcount\nにゃんご\tニャンゴ\t1\n");
+    assert_eq!(converted(engine, "nyango"), "ニャンゴ");
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_long_katakana_choice_wins_from_the_second_confirmation() {
+    let directory = temp_dir("twice");
+    let learning = directory.join("learning.tsv");
+    let mut engine = new_engine(&learning);
+    let input = "midorinokuruma";
+    let before = converted(engine, input);
+
+    assert_eq!(confirm_last_candidate(engine, input), "ミドリノクルマ");
+    assert_eq!(converted(engine, input), before);
+    unsafe { capi::mnext_engine_free(engine) };
+    engine = new_engine(&learning);
+    assert_eq!(converted(engine, input), before);
+
+    assert_eq!(confirm_last_candidate(engine, input), "ミドリノクルマ");
+    assert_eq!(converted(engine, input), "ミドリノクルマ");
+    unsafe { capi::mnext_engine_free(engine) };
+    engine = new_engine(&learning);
+    assert_eq!(converted(engine, input), "ミドリノクルマ");
     unsafe { capi::mnext_engine_free(engine) };
     fs::remove_dir_all(&directory).unwrap();
 }
@@ -184,6 +239,6 @@ fn pairs_come_back_in_the_same_order_every_time() {
     for reading in ["わに", "いぬ", "ねこ", "かめ", "とり", "あり"] {
         learning.record(reading, reading);
     }
-    let readings: Vec<&str> = learning.pairs().map(|(reading, _)| reading).collect();
+    let readings: Vec<&str> = learning.words().map(|(reading, _, _)| reading).collect();
     assert_eq!(readings, ["あり", "いぬ", "かめ", "とり", "ねこ", "わに"]);
 }

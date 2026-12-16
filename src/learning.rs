@@ -42,18 +42,21 @@ impl Learning {
         }
     }
 
-    pub fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+    pub fn words(&self) -> impl Iterator<Item = (&str, &str, u32)> {
         self.counts
-            .keys()
-            .map(|(reading, modern)| (reading.as_str(), modern.as_str()))
+            .iter()
+            .map(|((reading, modern), &count)| (reading.as_str(), modern.as_str(), count))
     }
 
-    pub fn record(&mut self, reading: &str, modern: &str) {
-        *self
+    pub fn record(&mut self, reading: &str, modern: &str) -> u32 {
+        let count = self
             .counts
             .entry((reading.to_string(), modern.to_string()))
-            .or_insert(0) += 1;
+            .or_insert(0);
+        *count += 1;
+        let count = *count;
         self.save();
+        count
     }
 
     fn save(&self) {

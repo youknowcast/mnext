@@ -76,9 +76,9 @@ pub extern "C" fn mnext_engine_new(
         return null_mut();
     };
     let learning = Learning::load(learning.into());
-    for (reading, modern) in learning.pairs() {
+    for (reading, modern, count) in learning.words() {
         if learning::qualifies(&lexicon, reading, modern) {
-            lexicon.add_learned(reading, modern);
+            lexicon.add_learned(reading, modern, count);
         }
     }
     Box::into_raw(Box::new(Engine {
@@ -387,8 +387,7 @@ pub unsafe extern "C" fn mnext_choice(analysis: *const Analysis, segment: i32) -
     if analysis.is_null() || segment < 0 {
         return 0;
     }
-    let analysis = &*analysis;
-    analysis.choices.get(segment as usize).copied().unwrap_or(0) as i32
+    (*analysis).choice(segment as usize) as i32
 }
 
 #[no_mangle]
@@ -533,21 +532,16 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
         let Some(modern) = analysis.candidate_modern(&engine.lexicon, position) else {
             continue;
         };
-        let segment = &analysis.segments[position];
-        let reading = analysis.reading[segment.begin..segment.end].to_string();
-        match word {
-            Word::Hiragana | Word::Katakana => {
-                if learning::qualifies(&engine.lexicon, &reading, &modern) {
-                    pairs.push((reading, modern, true));
-                }
-            }
-            _ => pairs.push((reading, modern, false)),
+        let reading = analysis.segment_reading(position).to_string();
+        let add_word = learning::qualifies(&engine.lexicon, &reading, &modern);
+        if add_word || !matches!(word, Word::Hiragana | Word::Katakana) {
+            pairs.push((reading, modern, add_word));
         }
     }
     for (reading, modern, add_word) in pairs {
-        engine.learning.record(&reading, &modern);
+        let count = engine.learning.record(&reading, &modern);
         if add_word {
-            engine.lexicon.add_learned(&reading, &modern);
+            engine.lexicon.add_learned(&reading, &modern, count);
         }
     }
 }

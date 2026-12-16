@@ -13,7 +13,10 @@ pub struct Analysis {
     pub candidates: Vec<Vec<Word>>,
     pub choices: Vec<usize>,
     pub current: usize,
+    whole: bool,
 }
+
+const WHOLE_LIMIT: usize = 12;
 
 pub fn analyze(
     lexicon: &Lexicon,
@@ -32,6 +35,7 @@ pub fn analyze(
         candidates,
         choices,
         current: 0,
+        whole: false,
     })
 }
 
@@ -71,6 +75,7 @@ pub fn analyze_single(
         candidates: vec![list],
         choices: vec![0],
         current: 0,
+        whole: false,
     })
 }
 
@@ -182,17 +187,48 @@ fn literal_candidates(reading: &str, preference: &dyn Preference) -> Vec<(Word, 
 
 impl Analysis {
     pub fn segment_count(&self) -> usize {
-        self.segments.len()
+        if self.whole {
+            1
+        } else {
+            self.segments.len()
+        }
     }
 
     pub fn candidate_count(&self, segment: usize) -> usize {
+        self.own_count(segment) + usize::from(self.offers_whole(segment))
+    }
+
+    pub fn choice(&self, segment: usize) -> usize {
+        if self.whole {
+            self.own_count(segment)
+        } else {
+            self.choices.get(segment).copied().unwrap_or(0)
+        }
+    }
+
+    fn own_count(&self, segment: usize) -> usize {
         self.candidates.get(segment).map(Vec::len).unwrap_or(0)
     }
 
-    pub fn word(&self, segment: usize) -> Option<Word> {
+    fn offers_whole(&self, segment: usize) -> bool {
+        segment == 0
+            && self.segments.len() > 1
+            && self.reading.chars().count() <= WHOLE_LIMIT
+            && self.reading.chars().all(unknown::is_kana)
+    }
+
+    fn candidate(&self, segment: usize, candidate: usize) -> Option<(Word, &str)> {
         let list = self.candidates.get(segment)?;
-        let choice = *self.choices.get(segment)?;
-        list.get(choice).copied()
+        if candidate == list.len() && self.offers_whole(segment) {
+            return Some((Word::Katakana, &self.reading));
+        }
+        let span = self.segments.get(segment)?;
+        Some((*list.get(candidate)?, &self.reading[span.begin..span.end]))
+    }
+
+    pub fn word(&self, segment: usize) -> Option<Word> {
+        let (word, _) = self.candidate(segment, self.choice(segment))?;
+        Some(word)
     }
 
     pub fn entry(&self, segment: usize) -> Option<usize> {
@@ -212,16 +248,16 @@ impl Analysis {
     }
 
     pub fn segment_reading(&self, segment: usize) -> &str {
-        match self.segments.get(segment) {
-            Some(position) => &self.reading[position.begin..position.end],
+        match self.candidate(segment, self.choice(segment)) {
+            Some((_, reading)) => reading,
             None => "",
         }
     }
 
     pub fn remaining_reading(&self) -> &str {
         match self.segments.get(self.current) {
-            Some(position) => &self.reading[position.end..],
-            None => "",
+            Some(position) if !self.whole => &self.reading[position.end..],
+            _ => "",
         }
     }
 
@@ -233,14 +269,8 @@ impl Analysis {
     }
 
     pub fn surface(&self, lexicon: &Lexicon, segment: usize, profile: Profile) -> String {
-        let candidate = self.choices.get(segment).copied().unwrap_or(0);
-        if let Some(surface) = self.candidate_surface(lexicon, segment, candidate, profile) {
-            return surface;
-        }
-        match self.segments.get(segment) {
-            Some(span) => self.reading[span.begin..span.end].to_string(),
-            None => String::new(),
-        }
+        self.candidate_surface(lexicon, segment, self.choice(segment), profile)
+            .unwrap_or_default()
     }
 
     pub fn candidate_surface(
@@ -250,14 +280,8 @@ impl Analysis {
         candidate: usize,
         profile: Profile,
     ) -> Option<String> {
-        let word = *self.candidates.get(segment)?.get(candidate)?;
-        let span = self.segments.get(segment)?;
-        Some(word_surface(
-            lexicon,
-            word,
-            &self.reading[span.begin..span.end],
-            profile,
-        ))
+        let (word, reading) = self.candidate(segment, candidate)?;
+        Some(word_surface(lexicon, word, reading, profile))
     }
 
     pub fn text(&self, lexicon: &Lexicon, profile: Profile) -> String {
@@ -267,40 +291,35 @@ impl Analysis {
     }
 
     pub fn choose_kana(&mut self, lexicon: &Lexicon, segment: usize, style: KanaStyle) -> bool {
-        let Some(position) = self.segments.get(segment) else {
-            return false;
-        };
-        let span = &self.reading[position.begin..position.end];
+        let reading = self.segment_reading(segment);
         let target = match style {
-            KanaStyle::Hiragana => unknown::hiragana(span),
-            KanaStyle::Katakana => unknown::surface(span),
+            KanaStyle::Hiragana => unknown::hiragana(reading),
+            KanaStyle::Katakana => unknown::surface(reading),
         };
-        let Some(list) = self.candidates.get(segment) else {
+        let Some(index) = (0..self.candidate_count(segment)).find(|&index| {
+            self.candidate(segment, index).is_some_and(|(word, span)| {
+                span == reading && word_modern(lexicon, word, span) == target
+            })
+        }) else {
             return false;
         };
-        let Some(index) = list
-            .iter()
-            .position(|&word| word_modern(lexicon, word, span) == target)
-        else {
-            return false;
-        };
-        self.choices[segment] = index;
+        self.choose(segment, index);
         true
     }
 
     pub fn choose(&mut self, segment: usize, candidate: usize) {
-        if let Some(list) = self.candidates.get(segment) {
-            if candidate < list.len() {
+        if candidate < self.candidate_count(segment) {
+            self.whole = candidate == self.own_count(segment);
+            if !self.whole {
                 self.choices[segment] = candidate;
             }
         }
     }
 
     pub fn cycle(&mut self, segment: usize) {
-        if let Some(list) = self.candidates.get(segment) {
-            if !list.is_empty() {
-                self.choices[segment] = (self.choices[segment] + 1) % list.len();
-            }
+        let count = self.candidate_count(segment);
+        if count > 0 {
+            self.choose(segment, (self.choice(segment) + 1) % count);
         }
     }
 
@@ -319,7 +338,7 @@ impl Analysis {
         preference: &dyn Preference,
         delta: isize,
     ) {
-        if delta == 0 {
+        if delta == 0 || self.whole {
             return;
         }
         let step = delta.signum();

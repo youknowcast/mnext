@@ -3,9 +3,11 @@ use std::io;
 use std::path::Path;
 
 pub const COST: u32 = 100;
-pub const LEARNED_COST: u32 = 8_000;
 pub const LID: u16 = 1851;
 pub const RID: u16 = 1851;
+
+const LEARNED_COST: u32 = 8_000;
+const FIRST_LEARNED_COST_PER_CHAR: u32 = 1_700;
 
 const HEADER: &str = "# reading\tmodern\tkyu\tmaruya\n";
 
@@ -15,6 +17,14 @@ pub struct UserWord {
     pub modern: String,
     pub kyu: String,
     pub maruya: String,
+}
+
+pub fn learned_cost(reading: &str, count: u32) -> u32 {
+    if count > 1 {
+        LEARNED_COST
+    } else {
+        LEARNED_COST.max(reading.chars().count() as u32 * FIRST_LEARNED_COST_PER_CHAR)
+    }
 }
 
 pub fn load(path: &Path) -> Vec<UserWord> {

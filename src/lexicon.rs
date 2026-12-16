@@ -31,7 +31,7 @@ pub struct Lexicon {
     index_at: usize,
     string_at: usize,
     user: Vec<UserWord>,
-    learned: Vec<UserWord>,
+    learned: Vec<(UserWord, u32)>,
     projection: Projection,
     orthography: Orthography,
 }
@@ -186,7 +186,7 @@ impl Lexicon {
             }
         }
         let learned_at = self.entry_count + self.user.len();
-        for (position, word) in self.learned.iter().enumerate() {
+        for (position, (word, _)) in self.learned.iter().enumerate() {
             if word.reading.starts_with(prefix) {
                 visit(&word.reading, learned_at + position);
             }
@@ -211,7 +211,7 @@ impl Lexicon {
                         }
                     }
                     let learned_at = self.entry_count + self.user.len();
-                    for (position, word) in self.learned.iter().enumerate() {
+                    for (position, (word, _)) in self.learned.iter().enumerate() {
                         if word.reading.as_str() == span {
                             found.push((end, learned_at + position));
                         }
@@ -236,13 +236,13 @@ impl Lexicon {
 
     pub fn entry(&self, index: usize) -> Entry<'_> {
         if index >= self.entry_count {
-            let (word, cost) = if index - self.entry_count < self.user.len() {
-                (&self.user[index - self.entry_count], words::COST)
-            } else {
-                (
-                    &self.learned[index - self.entry_count - self.user.len()],
-                    words::LEARNED_COST,
-                )
+            let added = index - self.entry_count;
+            let (word, cost) = match self.user.get(added) {
+                Some(word) => (word, words::COST),
+                None => {
+                    let (word, cost) = &self.learned[added - self.user.len()];
+                    (word, *cost)
+                }
             };
             return Entry {
                 modern: &word.modern,
@@ -277,21 +277,24 @@ impl Lexicon {
             .any(|word| word.reading == reading && word.modern == modern)
     }
 
-    pub fn add_learned(&mut self, reading: &str, modern: &str) {
-        if self
+    pub fn add_learned(&mut self, reading: &str, modern: &str, count: u32) {
+        let cost = words::learned_cost(reading, count);
+        if let Some((_, known)) = self
             .learned
-            .iter()
-            .any(|word| word.reading == reading && word.modern == modern)
+            .iter_mut()
+            .find(|(word, _)| word.reading == reading && word.modern == modern)
         {
+            *known = cost;
             return;
         }
         let (kyu, maruya) = self.orthography.derive(reading, modern);
-        self.learned.push(UserWord {
+        let word = UserWord {
             reading: reading.to_string(),
             modern: modern.to_string(),
             kyu,
             maruya,
-        });
+        };
+        self.learned.push((word, cost));
     }
 
     pub fn hiragana_surface(&self, reading: &str, profile: Profile) -> String {
