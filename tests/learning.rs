@@ -128,6 +128,29 @@ fn a_whole_katakana_candidate_is_learned_as_one_word() {
 }
 
 #[test]
+fn a_long_katakana_choice_wins_from_the_second_confirmation() {
+    let directory = temp_dir("twice");
+    let learning = directory.join("learning.tsv");
+    let mut engine = new_engine(&learning);
+    let input = "midorinokuruma";
+    let before = converted(engine, input);
+
+    assert_eq!(confirm_last_candidate(engine, input), "ミドリノクルマ");
+    assert_eq!(converted(engine, input), before);
+    unsafe { capi::mnext_engine_free(engine) };
+    engine = new_engine(&learning);
+    assert_eq!(converted(engine, input), before);
+
+    assert_eq!(confirm_last_candidate(engine, input), "ミドリノクルマ");
+    assert_eq!(converted(engine, input), "ミドリノクルマ");
+    unsafe { capi::mnext_engine_free(engine) };
+    engine = new_engine(&learning);
+    assert_eq!(converted(engine, input), "ミドリノクルマ");
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn a_wrong_katakana_choice_does_not_beat_kyouha() {
     let directory = temp_dir("kyouha");
     let learning = directory.join("learning.tsv");
@@ -216,6 +239,6 @@ fn pairs_come_back_in_the_same_order_every_time() {
     for reading in ["わに", "いぬ", "ねこ", "かめ", "とり", "あり"] {
         learning.record(reading, reading);
     }
-    let readings: Vec<&str> = learning.pairs().map(|(reading, _)| reading).collect();
+    let readings: Vec<&str> = learning.words().map(|(reading, _, _)| reading).collect();
     assert_eq!(readings, ["あり", "いぬ", "かめ", "とり", "ねこ", "わに"]);
 }

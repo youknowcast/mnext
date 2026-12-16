@@ -76,9 +76,9 @@ pub extern "C" fn mnext_engine_new(
         return null_mut();
     };
     let learning = Learning::load(learning.into());
-    for (reading, modern) in learning.pairs() {
+    for (reading, modern, count) in learning.words() {
         if learning::qualifies(&lexicon, reading, modern) {
-            lexicon.add_learned(reading, modern);
+            lexicon.add_learned(reading, modern, count);
         }
     }
     Box::into_raw(Box::new(Engine {
@@ -533,19 +533,15 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
             continue;
         };
         let reading = analysis.segment_reading(position).to_string();
-        match word {
-            Word::Hiragana | Word::Katakana => {
-                if learning::qualifies(&engine.lexicon, &reading, &modern) {
-                    pairs.push((reading, modern, true));
-                }
-            }
-            _ => pairs.push((reading, modern, false)),
+        let add_word = learning::qualifies(&engine.lexicon, &reading, &modern);
+        if add_word || !matches!(word, Word::Hiragana | Word::Katakana) {
+            pairs.push((reading, modern, add_word));
         }
     }
     for (reading, modern, add_word) in pairs {
-        engine.learning.record(&reading, &modern);
+        let count = engine.learning.record(&reading, &modern);
         if add_word {
-            engine.lexicon.add_learned(&reading, &modern);
+            engine.lexicon.add_learned(&reading, &modern, count);
         }
     }
 }
