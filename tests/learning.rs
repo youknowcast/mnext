@@ -58,6 +58,24 @@ fn text(engine: *mut capi::Engine, analysis: *const Analysis) -> String {
     take(unsafe { capi::mnext_text(engine, analysis, 0) })
 }
 
+fn converted(engine: *mut capi::Engine, input: &str) -> String {
+    let analysis = analyze(engine, input);
+    let text = text(engine, analysis);
+    unsafe { capi::mnext_analysis_free(analysis) };
+    text
+}
+
+fn confirm_last_candidate(engine: *mut capi::Engine, input: &str) -> String {
+    let analysis = analyze(engine, input);
+    let last = unsafe { capi::mnext_candidate_count(analysis, 0) } - 1;
+    unsafe { capi::mnext_choose(analysis, 0, last) };
+    assert_eq!(unsafe { capi::mnext_choice(analysis, 0) }, last);
+    let text = text(engine, analysis);
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+    text
+}
+
 #[test]
 fn a_confirmed_unknown_word_is_learned_immediately_and_after_reloading() {
     let directory = temp_dir("unknown");
@@ -91,6 +109,20 @@ fn a_confirmed_unknown_word_is_learned_immediately_and_after_reloading() {
     let analysis = analyze(engine, "nyango");
     assert_eq!(text(engine, analysis), "ニャンゴ");
     unsafe { capi::mnext_analysis_free(analysis) };
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_whole_katakana_candidate_is_learned_as_one_word() {
+    let directory = temp_dir("whole");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+
+    assert_eq!(confirm_last_candidate(engine, "nyango"), "ニャンゴ");
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert_eq!(saved, "# reading\tmodern\tcount\nにゃんご\tニャンゴ\t1\n");
+    assert_eq!(converted(engine, "nyango"), "ニャンゴ");
     unsafe { capi::mnext_engine_free(engine) };
     fs::remove_dir_all(&directory).unwrap();
 }

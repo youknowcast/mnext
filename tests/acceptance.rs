@@ -336,7 +336,7 @@ fn unknown_segment_has_its_own_candidates() {
     let data = data();
     let analysis = analyze(&data.lexicon, "ゔゔきょう", &data.connection, &NoPreference).unwrap();
     assert_eq!(analysis.segment_count(), 2);
-    assert_eq!(analysis.candidate_count(0), 2);
+    assert_eq!(analysis.candidates[0].len(), 2);
     assert_eq!(
         analysis
             .candidate_surface(&data.lexicon, 0, 0, Profile::Kyu)
@@ -528,6 +528,47 @@ fn resizing_right_takes_a_whole_next_segment() {
         .collect();
     assert_eq!(kyu, ["ニャンゴ", "にやんご"]);
     assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "ニャンゴ");
+}
+
+#[test]
+fn whole_input_katakana_closes_the_first_candidate_list() {
+    let data = data();
+    let mut analysis = analyze(&data.lexicon, "にゃんご", &data.connection, &NoPreference).unwrap();
+    let split = analysis.text(&data.lexicon, Profile::Kyu);
+    assert_eq!(analysis.segment_count(), 2);
+    let last = analysis.candidate_count(0) - 1;
+    assert_eq!(
+        analysis
+            .candidate_surface(&data.lexicon, 0, last, Profile::Kyu)
+            .unwrap(),
+        "ニャンゴ"
+    );
+
+    analysis.choose(0, last);
+    assert_eq!(analysis.segment_count(), 1);
+    assert_eq!(analysis.segment_reading(0), "にゃんご");
+    assert_eq!(analysis.remaining_reading(), "");
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), "ニャンゴ");
+
+    analysis.cycle(0);
+    assert_eq!(analysis.segment_count(), 2);
+    assert_eq!(analysis.text(&data.lexicon, Profile::Kyu), split);
+}
+
+#[test]
+fn whole_input_katakana_is_only_for_short_split_kana() {
+    let data = data();
+    for reading in ["けいき", "1にゃんご", "きょうはとうきょうでかいぎがある"]
+    {
+        let analysis = analyze(&data.lexicon, reading, &data.connection, &NoPreference).unwrap();
+        assert_eq!(
+            analysis.candidate_count(0),
+            analysis.candidates[0].len(),
+            "{reading}"
+        );
+    }
+    let analysis = analyze(&data.lexicon, "にゃんご", &data.connection, &NoPreference).unwrap();
+    assert_eq!(analysis.candidate_count(1), analysis.candidates[1].len());
 }
 
 #[test]

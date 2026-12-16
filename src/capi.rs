@@ -387,8 +387,7 @@ pub unsafe extern "C" fn mnext_choice(analysis: *const Analysis, segment: i32) -
     if analysis.is_null() || segment < 0 {
         return 0;
     }
-    let analysis = &*analysis;
-    analysis.choices.get(segment as usize).copied().unwrap_or(0) as i32
+    (*analysis).choice(segment as usize) as i32
 }
 
 #[no_mangle]
@@ -533,8 +532,7 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
         let Some(modern) = analysis.candidate_modern(&engine.lexicon, position) else {
             continue;
         };
-        let segment = &analysis.segments[position];
-        let reading = analysis.reading[segment.begin..segment.end].to_string();
+        let reading = analysis.segment_reading(position).to_string();
         match word {
             Word::Hiragana | Word::Katakana => {
                 if learning::qualifies(&engine.lexicon, &reading, &modern) {
