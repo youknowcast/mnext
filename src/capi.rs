@@ -1,6 +1,6 @@
 #![allow(clippy::missing_safety_doc)]
 
-use crate::analysis::{analyze, analyze_input, analyze_single, Analysis, KanaStyle};
+use crate::analysis::{analyze, analyze_single, Analysis, KanaStyle};
 use crate::config::Config;
 use crate::connection::Connection;
 use crate::convert::Word;
@@ -177,9 +177,9 @@ pub unsafe extern "C" fn mnext_convert(
         return null_mut();
     };
     let engine = &*engine;
-    let Some(analysis) = analyze_input(
+    let Some(analysis) = analyze(
         &engine.lexicon,
-        &input,
+        &romaji::to_kana(&input),
         &engine.connection,
         &engine.learning,
     ) else {
@@ -196,16 +196,7 @@ pub unsafe extern "C" fn mnext_analyze(engine: *mut Engine, input: *const c_char
     let Some(input) = text(input) else {
         return null_mut();
     };
-    let engine = &*engine;
-    match analyze_input(
-        &engine.lexicon,
-        &input,
-        &engine.connection,
-        &engine.learning,
-    ) {
-        Some(analysis) => Box::into_raw(Box::new(analysis)),
-        None => null_mut(),
-    }
+    into_analysis(&*engine, &romaji::to_kana(&input))
 }
 
 #[no_mangle]
@@ -287,14 +278,7 @@ pub unsafe extern "C" fn mnext_predict(
         return null_mut();
     };
     let engine = &*engine;
-    let reading = analyze_input(
-        &engine.lexicon,
-        &input,
-        &engine.connection,
-        &engine.learning,
-    )
-    .map(|analysis| analysis.reading)
-    .unwrap_or_else(|| romaji::to_kana(&input));
+    let reading = romaji::to_kana(&input);
     let items = predict::predict(&engine.lexicon, &reading, &engine.learning, predict::LIMIT);
     if items.is_empty() {
         return null_mut();

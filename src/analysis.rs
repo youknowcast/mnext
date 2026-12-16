@@ -1,5 +1,5 @@
 use crate::convert::{
-    best_path_with_cost, word_modern, word_surface, NoPreference, Preference, Scorer, Segment, Word,
+    best_path, word_modern, word_surface, NoPreference, Preference, Scorer, Segment, Word,
 };
 use crate::lexicon::Lexicon;
 use crate::number;
@@ -13,7 +13,6 @@ pub struct Analysis {
     pub candidates: Vec<Vec<Word>>,
     pub choices: Vec<usize>,
     pub current: usize,
-    pub cost: u32,
 }
 
 pub fn analyze(
@@ -22,7 +21,7 @@ pub fn analyze(
     scorer: &dyn Scorer,
     preference: &dyn Preference,
 ) -> Option<Analysis> {
-    let (path, cost) = best_path_with_cost(lexicon, reading, scorer, &NoPreference)?;
+    let path = best_path(lexicon, reading, scorer, &NoPreference)?;
     let candidates = (0..path.len())
         .map(|position| ordered_candidates(lexicon, reading, &path, position, scorer, preference))
         .collect();
@@ -33,28 +32,7 @@ pub fn analyze(
         candidates,
         choices,
         current: 0,
-        cost,
     })
-}
-
-pub fn analyze_input(
-    lexicon: &Lexicon,
-    input: &str,
-    scorer: &dyn Scorer,
-    preference: &dyn Preference,
-) -> Option<Analysis> {
-    let mut best: Option<Analysis> = None;
-    for reading in crate::romaji::to_kana_variants(input) {
-        if let Some(analysis) = analyze(lexicon, &reading, scorer, preference) {
-            if best
-                .as_ref()
-                .is_none_or(|current| analysis.cost < current.cost)
-            {
-                best = Some(analysis);
-            }
-        }
-    }
-    best
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,17 +65,12 @@ pub fn analyze_single(
         segment.lid = entry.lid;
         segment.rid = entry.rid;
     }
-    let cost = head
-        .index()
-        .map(|index| lexicon.entry(index).cost)
-        .unwrap_or(0);
     Some(Analysis {
         reading: reading.to_string(),
         segments: vec![segment],
         candidates: vec![list],
         choices: vec![0],
         current: 0,
-        cost,
     })
 }
 

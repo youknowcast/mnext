@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use mnext::analysis::Analysis;
 use mnext::capi;
+use mnext::learning::Learning;
 
 fn temp_dir(name: &str) -> PathBuf {
     let stamp = SystemTime::now()
@@ -175,4 +176,14 @@ fn a_katakana_choice_without_a_dictionary_headword_does_not_win_once() {
         unsafe { capi::mnext_engine_free(engine) };
         fs::remove_dir_all(&directory).unwrap();
     }
+}
+
+#[test]
+fn pairs_come_back_in_the_same_order_every_time() {
+    let mut learning = Learning::in_memory();
+    for reading in ["わに", "いぬ", "ねこ", "かめ", "とり", "あり"] {
+        learning.record(reading, reading);
+    }
+    let readings: Vec<&str> = learning.pairs().map(|(reading, _)| reading).collect();
+    assert_eq!(readings, ["あり", "いぬ", "かめ", "とり", "ねこ", "わに"]);
 }

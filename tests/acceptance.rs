@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use mnext::analysis::{analyze, analyze_input, analyze_single, Analysis, KanaStyle};
+use mnext::analysis::{analyze, analyze_single, Analysis, KanaStyle};
 use mnext::connection::Connection;
 use mnext::convert::{best_path, word_surface, NoPreference};
 use mnext::learning::Learning;
@@ -102,21 +102,18 @@ fn henshuu_prefers_the_old_word_form_in_kyu() {
 }
 
 #[test]
-fn ambiguous_nn_uses_the_best_analysis() {
-    assert_eq!(romaji::to_kana_variants("hanni"), vec!["はんに", "はんい"]);
-    assert_eq!(
-        romaji::to_kana_variants("konnichi"),
-        vec!["こんにち", "こんいち"]
-    );
-    let data = data();
-    for (input, expected) in [("hanni", "範圍"), ("konnichi", "今日"), ("onna", "女")] {
-        let analysis =
-            analyze_input(&data.lexicon, input, &data.connection, &NoPreference).expect(input);
-        assert_eq!(
-            analysis.text(&data.lexicon, Profile::Kyu),
-            expected,
-            "{input}"
-        );
+fn nn_before_a_vowel_is_always_hatsuon() {
+    for (input, expected) in [
+        ("hanni", "範圍"),
+        ("hannei", "反映"),
+        ("konnnahannei", "こんな反映"),
+        ("minnnanoikennwohanneisuru", "みんなの意見を反映する"),
+        ("manninn", "滿員"),
+        ("kinnenn", "禁煙"),
+        ("itimannenn", "一萬圓"),
+        ("onnna", "女"),
+    ] {
+        assert_eq!(convert(input, Profile::Kyu), expected, "{input}");
     }
 }
 
@@ -235,11 +232,11 @@ fn romaji_accepts_common_variants() {
     assert_eq!(romaji::to_kana("tyi"), "ちぃ");
     assert_eq!(romaji::to_kana("tye"), "ちぇ");
     assert_eq!(romaji::to_kana("tyekku"), "ちぇっく");
-    assert_eq!(romaji::to_kana("onna"), "おんな");
-    assert_eq!(romaji::to_kana("konna"), "こんな");
-    assert_eq!(romaji::to_kana("minna"), "みんな");
-    assert_eq!(romaji::to_kana("konnichi"), "こんにち");
-    assert_eq!(romaji::to_kana("konnyaku"), "こんにゃく");
+    assert_eq!(romaji::to_kana("hannei"), "はんえい");
+    assert_eq!(romaji::to_kana("honnya"), "ほんや");
+    assert_eq!(romaji::to_kana("onnna"), "おんな");
+    assert_eq!(romaji::to_kana("konnnichi"), "こんにち");
+    assert_eq!(romaji::to_kana("konnnyaku"), "こんにゃく");
     assert_eq!(romaji::to_kana("shinbun"), "しんぶん");
     assert_eq!(romaji::to_kana("cya"), "ちゃ");
     assert_eq!(romaji::to_kana("dye"), "ぢぇ");
