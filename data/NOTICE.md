@@ -12,7 +12,7 @@ Google mozc の OSS 辞書と連接行列。`build/fetch.sh` で取得する。�
 - 条文全文: [data/LICENSE-mozc.txt](LICENSE-mozc.txt)
 - 照合: `build/fetch.sh` は取得後に `build/mozc.sha256` で `sha256sum -c` する。
 
-`forms.bin` と `connection.bin` はこの辞書から作る。これらを配布物に含めるときは、辞書の条件を満たすため `data/LICENSE-mozc.txt` の全文を同じ配布物に同梱すること。リポジトリには `forms.bin` と `connection.bin` を含めない。
+`forms.bin` と `connection.bin` はこの辞書から作る。`connection.bin` は、ちゃう・じゃう の連用形のつながりだけを、しまう の連用形に合わせて書き換えている。これらを配布物に含めるときは、辞書の条件を満たすため `data/LICENSE-mozc.txt` の全文を同じ配布物に同梱すること。リポジトリには `forms.bin` と `connection.bin` を含めない。
 
 ## data/chars.tsv
 

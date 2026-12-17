@@ -860,6 +860,65 @@ def write_connection(path, size, values):
     path.write_bytes(struct.pack("<4sI", b"MNXC", size) + values.tobytes())
 
 
+SHIMAU_RENYOU = "動詞,非自立,*,*,五段・ワ行促音便,連用形,しまう"
+CONTRACTIONS = (
+    ("ちゃ", "動詞,非自立,*,*,五段・ワ行促音便,連用形,ちゃう"),
+    ("じゃ", "動詞,非自立,*,*,五段・ワ行促音便,連用形,じゃう"),
+)
+NO_CONNECTION = 30000
+
+
+def connects_after_shimau(name):
+    f = name.split(",")
+    if f[0] in ("記号", "BOS/EOS"):
+        return True
+    if f[0] == "助動詞":
+        return f[4] == "特殊・タイ" or (f[4] == "特殊・マス" and f[5] != "未然形" and f[6] != "やす")
+    if f[0] in ("動詞", "形容詞"):
+        return f[1] == "非自立"
+    if f[0] == "名詞":
+        return (f[1] == "接尾" and f[2] in ("助動詞語幹", "形容動詞語幹")) or f[1] == "特殊"
+    return f[0] == "助詞" and (f[1], f[6]) in (("終助詞", "な"), ("格助詞", "に"))
+
+
+def install_contractions(pos, size, values, records):
+    ids = {name: i for i, name in pos.items()}
+    shimau = ids[SHIMAU_RENYOU]
+    chau = ids[CONTRACTIONS[0][1]]
+    after = [
+        min(values[shimau * size + x], values[chau * size + x])
+        if connects_after_shimau(pos[x])
+        else NO_CONNECTION
+        for x in range(size)
+    ]
+    added = collections.defaultdict(list)
+    for head, name in CONTRACTIONS:
+        particle = ids["助詞,接続助詞,*,*,*,*," + head]
+        own = ids[name]
+        for x, cost in enumerate(after):
+            values[own * size + x] = cost
+        form = "連用タ接続" if head == "じゃ" else "連用"
+        for left in range(size):
+            left_name = pos[left]
+            if left_name.startswith("BOS/EOS") or (left_name.startswith("動詞,") and form in left_name):
+                values[left * size + own] = min(values[left * size + own], values[left * size + particle])
+            elif head == "じゃ":
+                values[left * size + own] = NO_CONNECTION
+        for reading, surface, kyu, maruya, lid, rid, cost in records:
+            if rid == particle and pos[lid].startswith("動詞,"):
+                added[(reading + "い", surface + "い")].append((kyu + "ひ", maruya + "ひ", lid, own, cost))
+    for at, (reading, surface, kyu, maruya, lid, rid, cost) in enumerate(records):
+        for entry in added.get((reading, surface), ()):
+            if entry[2:4] == (lid, rid):
+                records[at] = (reading, surface, kyu, maruya, lid, rid, min(cost, entry[4]))
+    known = {(row[0], row[1]) for row in records}
+    for (reading, surface), entries in added.items():
+        if (reading, surface) in known:
+            continue
+        for kyu, maruya, lid, rid, cost in entries:
+            records.append((reading, surface, kyu, maruya, lid, rid, cost))
+
+
 def main():
     local = ROOT / "local"
     if not local.is_dir():
@@ -873,6 +932,7 @@ def main():
     connection_size, values = load_connection(MOZC)
     connect = lambda rid, lid: max(values[rid * connection_size + lid], 0)
     records = deriver.run(connect=connect)
+    install_contractions(pos, connection_size, values, records)
 
     changed = sum(1 for row in records if row[2] != row[1] or row[3] != row[1])
     print(f"entries {len(records)}  changed {changed} ({changed / len(records):.1%})")
