@@ -539,7 +539,9 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
                 analysis.candidate_modern_at(&engine.lexicon, position, 0),
                 analysis.original_head_modern(&engine.lexicon, position),
             ) {
-                if head != modern {
+                let remembered =
+                    modern == original || !matches!(word, Word::Hiragana | Word::Katakana);
+                if head != modern && remembered {
                     let limit = if modern == original {
                         None
                     } else {

@@ -268,14 +268,15 @@ fn a_known_kana_word_is_learned_when_confirmed_three_times() {
 }
 
 #[test]
-fn a_katakana_choice_wins_from_the_next_conversion() {
-    for (input, reading, expected) in [
-        ("kaigi", "かいぎ", "カイギ"),
-        ("tabemono", "たべもの", "タベモノ"),
-    ] {
+fn a_katakana_choice_without_a_dictionary_headword_does_not_win_once() {
+    for (input, reading) in [("kaigi", "かいぎ"), ("tabemono", "たべもの")] {
         let directory = temp_dir(input);
         let learning = directory.join("learning.tsv");
         let engine = new_engine(&learning);
+
+        let before = analyze(engine, input);
+        let before_text = text(engine, before);
+        unsafe { capi::mnext_analysis_free(before) };
 
         let analysis = analyze(engine, input);
         let segments = unsafe { capi::mnext_segment_count(analysis) };
@@ -288,7 +289,7 @@ fn a_katakana_choice_wins_from_the_next_conversion() {
         assert!(saved.contains(reading), "{reading}: {saved}");
 
         let after = analyze(engine, input);
-        assert_eq!(text(engine, after), expected, "{reading}");
+        assert_eq!(text(engine, after), before_text, "{reading}");
         unsafe { capi::mnext_analysis_free(after) };
         unsafe { capi::mnext_engine_free(engine) };
         fs::remove_dir_all(&directory).unwrap();
@@ -450,22 +451,31 @@ fn single_conversion_and_resizing_apply_corrections() {
 }
 
 #[test]
-fn kana_and_symbol_choices_are_remembered() {
+fn plain_kana_choices_are_not_corrections_but_symbols_are() {
     let directory = temp_dir("kana-symbol");
     let learning = directory.join("learning.tsv");
     let engine = new_engine(&learning);
+    let before = first(engine, "かいぎ");
 
     let analysis = analyze_reading(engine, "かいぎ");
     unsafe { capi::mnext_choose_hiragana(engine, analysis, 0) };
     unsafe { capi::mnext_learn(engine, analysis) };
     unsafe { capi::mnext_analysis_free(analysis) };
-    assert_eq!(first(engine, "かいぎ"), "かいぎ");
+    assert_eq!(first(engine, "かいぎ"), before);
+
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+
+    let directory = temp_dir("katakana-symbol");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+    let before = first(engine, "かいぎ");
 
     let analysis = analyze_reading(engine, "かいぎ");
     unsafe { capi::mnext_choose_katakana(engine, analysis, 0) };
     unsafe { capi::mnext_learn(engine, analysis) };
     unsafe { capi::mnext_analysis_free(analysis) };
-    assert_eq!(first(engine, "かいぎ"), "カイギ");
+    assert_eq!(first(engine, "かいぎ"), before);
 
     let analysis = analyze_reading(engine, ",");
     choose_target(engine, analysis, 0, ",");
@@ -552,6 +562,67 @@ fn a_correction_line_without_a_limit_always_applies() {
     assert_eq!(first_of(engine, "しようする", "しよう"), "仕様");
     assert_eq!(first_of(engine, "しようした", "しよう"), "仕様");
     assert_eq!(first_of(engine, "それいがい", "いがい"), "意外");
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn plain_kana_wins_from_the_second_choice_and_returns() {
+    for (target, hiragana) in [("かいぎ", true), ("カイギ", false)] {
+        let directory = temp_dir(target);
+        let learning = directory.join("learning.tsv");
+        let engine = new_engine(&learning);
+        let before = first(engine, "かいぎ");
+        assert_ne!(before, target);
+
+        for _ in 0..2 {
+            let analysis = analyze_reading(engine, "かいぎ");
+            if hiragana {
+                unsafe { capi::mnext_choose_hiragana(engine, analysis, 0) };
+            } else {
+                unsafe { capi::mnext_choose_katakana(engine, analysis, 0) };
+            }
+            unsafe { capi::mnext_learn(engine, analysis) };
+            unsafe { capi::mnext_analysis_free(analysis) };
+        }
+        assert_eq!(first(engine, "かいぎ"), target);
+
+        commit_choice(engine, "かいぎ", 0, &before);
+        assert_eq!(first(engine, "かいぎ"), before);
+
+        unsafe { capi::mnext_engine_free(engine) };
+        fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+#[test]
+fn plain_kana_in_a_one_character_segment_does_not_change_other_sentences() {
+    let directory = temp_dir("one-char");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+    let before_other = first_of(engine, "それはなに", "は");
+    let before_this = first_of(engine, "これは", "は");
+
+    for _ in 0..2 {
+        commit_span_choice(engine, "これは", "は", "ハ");
+    }
+    assert_eq!(first_of(engine, "これは", "は"), before_this);
+    assert_eq!(first_of(engine, "それはなに", "は"), before_other);
+    assert_eq!(first_of(engine, "わたしはいく", "は"), before_other);
+
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_dictionary_kana_word_wins_from_the_next_conversion() {
+    let directory = temp_dir("dictionary-kana");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+    let before = first(engine, "ねこ");
+    assert_ne!(before, "ネコ");
+    commit_choice(engine, "ねこ", 0, "ネコ");
+    assert_eq!(first(engine, "ねこ"), "ネコ");
     unsafe { capi::mnext_engine_free(engine) };
     fs::remove_dir_all(&directory).unwrap();
 }
