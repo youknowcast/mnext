@@ -14,6 +14,7 @@ pub struct Analysis {
     pub choices: Vec<usize>,
     pub current: usize,
     original_heads: Vec<Word>,
+    gaps: Vec<Vec<Option<u32>>>,
     whole: bool,
 }
 
@@ -28,11 +29,13 @@ pub fn analyze(
     let path = best_path(lexicon, reading, scorer, &NoPreference)?;
     let mut candidates = Vec::with_capacity(path.len());
     let mut original_heads = Vec::with_capacity(path.len());
+    let mut gaps = Vec::with_capacity(path.len());
     for position in 0..path.len() {
-        let (list, head) =
+        let (list, head, gap) =
             ordered_candidates(lexicon, reading, &path, position, scorer, preference);
         candidates.push(list);
         original_heads.push(head);
+        gaps.push(gap);
     }
     let choices = vec![0; path.len()];
     Some(Analysis {
@@ -42,6 +45,7 @@ pub fn analyze(
         choices,
         current: 0,
         original_heads,
+        gaps,
         whole: false,
     })
 }
@@ -68,7 +72,7 @@ pub fn analyze_single(
         lid: unknown::GENERAL_NOUN_LID,
         rid: unknown::GENERAL_NOUN_RID,
     };
-    let (list, original_head) =
+    let (list, original_head, gaps) =
         ordered_candidates(lexicon, reading, &[segment], 0, scorer, preference);
     let head = *list.first()?;
     segment.word = head;
@@ -84,6 +88,7 @@ pub fn analyze_single(
         choices: vec![0],
         current: 0,
         original_heads: vec![original_head],
+        gaps: vec![gaps],
         whole: false,
     })
 }
@@ -95,15 +100,16 @@ fn ordered_candidates(
     position: usize,
     scorer: &dyn Scorer,
     preference: &dyn Preference,
-) -> (Vec<Word>, Word) {
+) -> (Vec<Word>, Word, Vec<Option<u32>>) {
     let Some(segment) = segments.get(position) else {
-        return (Vec::new(), Word::Katakana);
+        return (Vec::new(), Word::Katakana, Vec::new());
     };
     let span = &reading[segment.begin..segment.end];
     let previous = position.checked_sub(1).map(|index| segments[index]);
     let next = segments.get(position + 1).copied();
     let mut scored: Vec<(u32, usize)> = Vec::new();
     let mut original: Option<(u32, usize)> = None;
+    let mut raws: Vec<(usize, u32)> = Vec::new();
     for index in lexicon.candidates(reading, segment.begin, segment.end) {
         let entry = lexicon.entry(index);
         let candidate = Segment {
@@ -124,6 +130,7 @@ fn ordered_candidates(
         cost += link;
         scored.push((cost, index));
         let raw = (entry.cost + link, index);
+        raws.push((index, entry.cost + link));
         if original.is_none_or(|best| raw < best) {
             original = Some(raw);
         }
@@ -176,17 +183,37 @@ fn ordered_candidates(
     };
     if preference.has_corrections() {
         let head = word_modern(lexicon, original_head, span);
-        if let Some(target) = preference.correction(span, &head) {
-            if let Some(position) = result
+        if let Some((target, limit)) = preference.correction(span, &head) {
+            let gap = result
                 .iter()
-                .position(|&word| word_modern(lexicon, word, span) == target)
-            {
+                .filter(|&&word| word_modern(lexicon, word, span) == target)
+                .filter_map(|&word| gap_of(&raws, original, word))
+                .min();
+            let within = match (limit, gap) {
+                (Some(limit), Some(gap)) => gap <= limit,
+                _ => true,
+            };
+            let found = result
+                .iter()
+                .position(|&word| word_modern(lexicon, word, span) == target);
+            if let (true, Some(position)) = (within, found) {
                 let word = result.remove(position);
                 result.insert(0, word);
             }
         }
     }
-    (result, original_head)
+    let gaps = result
+        .iter()
+        .map(|&word| gap_of(&raws, original, word))
+        .collect();
+    (result, original_head, gaps)
+}
+
+fn gap_of(raws: &[(usize, u32)], original: Option<(u32, usize)>, word: Word) -> Option<u32> {
+    let index = word.index()?;
+    let (floor, _) = original?;
+    let (_, raw) = raws.iter().find(|(known, _)| *known == index)?;
+    Some(raw - floor)
 }
 
 const LITERAL_COST: u32 = 3_600;
@@ -293,6 +320,18 @@ impl Analysis {
         let reading = &self.reading[position.begin..position.end];
         let word = *self.original_heads.get(segment)?;
         Some(word_modern(lexicon, word, reading))
+    }
+
+    pub fn gap(&self, lexicon: &Lexicon, segment: usize, modern: &str) -> Option<u32> {
+        let list = self.candidates.get(segment)?;
+        let gaps = self.gaps.get(segment)?;
+        let position = self.segments.get(segment)?;
+        let reading = &self.reading[position.begin..position.end];
+        list.iter()
+            .zip(gaps)
+            .filter(|(&word, _)| word_modern(lexicon, word, reading) == modern)
+            .filter_map(|(_, gap)| *gap)
+            .min()
     }
 
     pub fn is_whole(&self) -> bool {
@@ -435,6 +474,7 @@ impl Analysis {
             self.candidates.remove(position + 1);
             self.choices.remove(position + 1);
             self.original_heads.remove(position + 1);
+            self.gaps.remove(position + 1);
             self.refresh(lexicon, scorer, preference, position);
             return true;
         }
@@ -455,7 +495,7 @@ impl Analysis {
         preference: &dyn Preference,
         position: usize,
     ) {
-        let (list, original_head) = ordered_candidates(
+        let (list, original_head, gaps) = ordered_candidates(
             lexicon,
             &self.reading,
             &self.segments,
@@ -480,5 +520,6 @@ impl Analysis {
         self.candidates[position] = list;
         self.choices[position] = 0;
         self.original_heads[position] = original_head;
+        self.gaps[position] = gaps;
     }
 }

@@ -105,6 +105,29 @@ fn commit_choice(engine: *mut capi::Engine, reading: &str, segment: i32, target:
     unsafe { capi::mnext_analysis_free(analysis) };
 }
 
+fn span_index(analysis: *mut Analysis, span: &str) -> i32 {
+    let segments = unsafe { capi::mnext_segment_count(analysis) };
+    (0..segments)
+        .find(|&segment| take(unsafe { capi::mnext_segment_reading(analysis, segment) }) == span)
+        .unwrap_or_else(|| panic!("{span} の文節が無い"))
+}
+
+fn first_of(engine: *mut capi::Engine, reading: &str, span: &str) -> String {
+    let analysis = analyze_reading(engine, reading);
+    let segment = span_index(analysis, span);
+    let surface = take(unsafe { capi::mnext_candidate_surface(engine, analysis, segment, 0, 1) });
+    unsafe { capi::mnext_analysis_free(analysis) };
+    surface
+}
+
+fn commit_span_choice(engine: *mut capi::Engine, reading: &str, span: &str, target: &str) {
+    let analysis = analyze_reading(engine, reading);
+    let segment = span_index(analysis, span);
+    choose_target(engine, analysis, segment, target);
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+}
+
 fn confirm_last_candidate(engine: *mut capi::Engine, input: &str) -> String {
     let analysis = analyze(engine, input);
     let last = unsafe { capi::mnext_candidate_count(analysis, 0) } - 1;
@@ -450,6 +473,85 @@ fn kana_and_symbol_choices_are_remembered() {
     unsafe { capi::mnext_analysis_free(analysis) };
     assert_eq!(first(engine, ","), ",");
 
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_stronger_context_keeps_the_original_head() {
+    let directory = temp_dir("limit");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+
+    commit_choice(engine, "しよう", 0, "仕様");
+    assert_eq!(first(engine, "しよう"), "仕様");
+    assert_eq!(first_of(engine, "しようを", "しよう"), "仕様");
+    assert_eq!(first_of(engine, "しようが", "しよう"), "仕様");
+    assert_eq!(first_of(engine, "しようする", "しよう"), "使用");
+    assert_eq!(first_of(engine, "しようした", "しよう"), "使用");
+    assert_eq!(first_of(engine, "しようできる", "しよう"), "使用");
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn selecting_in_a_stronger_context_raises_the_limit_and_restores_everywhere() {
+    let directory = temp_dir("limit-raise");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+
+    commit_choice(engine, "しよう", 0, "仕様");
+    assert_eq!(first_of(engine, "しようする", "しよう"), "使用");
+    commit_span_choice(engine, "しようする", "しよう", "仕様");
+    assert_eq!(first_of(engine, "しようする", "しよう"), "仕様");
+    assert_eq!(first_of(engine, "しようした", "しよう"), "仕様");
+    assert_eq!(first(engine, "しよう"), "仕様");
+
+    commit_span_choice(engine, "しようする", "しよう", "使用");
+    for reading in ["しよう", "しようが", "しようした", "しようする"] {
+        assert_eq!(first_of(engine, reading, "しよう"), "使用", "{reading}");
+    }
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert!(saved.contains("しよう\t使用\t=使用\n"), "{saved}");
+
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_limited_correction_survives_reloading() {
+    let directory = temp_dir("limit-reload");
+    let learning = directory.join("learning.tsv");
+    let mut engine = new_engine(&learning);
+
+    commit_span_choice(engine, "しようした", "しよう", "仕様");
+    let saved = fs::read_to_string(&learning).expect("learning.tsv");
+    assert!(saved.contains("しよう\t使用\t=仕様\t"), "{saved}");
+    assert_eq!(first_of(engine, "しようする", "しよう"), "使用");
+    assert_eq!(first_of(engine, "しようした", "しよう"), "仕様");
+
+    unsafe { capi::mnext_engine_free(engine) };
+    engine = new_engine(&learning);
+    assert_eq!(first_of(engine, "しよう", "しよう"), "仕様");
+    assert_eq!(first_of(engine, "しようした", "しよう"), "仕様");
+    assert_eq!(first_of(engine, "しようする", "しよう"), "使用");
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_correction_line_without_a_limit_always_applies() {
+    let directory = temp_dir("limit-absent");
+    let learning = directory.join("learning.tsv");
+    fs::write(
+        &learning,
+        "しよう\t使用\t=仕様\nいがい\t以外\t=意外\tnot-a-number\n",
+    )
+    .unwrap();
+    let engine = new_engine(&learning);
+    assert_eq!(first_of(engine, "しようする", "しよう"), "仕様");
+    assert_eq!(first_of(engine, "しようした", "しよう"), "仕様");
+    assert_eq!(first_of(engine, "それいがい", "いがい"), "意外");
     unsafe { capi::mnext_engine_free(engine) };
     fs::remove_dir_all(&directory).unwrap();
 }

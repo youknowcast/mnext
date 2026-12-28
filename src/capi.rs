@@ -525,7 +525,7 @@ pub unsafe extern "C" fn mnext_text(
 
 fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
     let mut pairs: Vec<(String, String, bool)> = Vec::new();
-    let mut corrections: Vec<(String, String, String)> = Vec::new();
+    let mut corrections: Vec<(String, String, String, Option<u32>)> = Vec::new();
     for position in 0..analysis.segment_count().min(last.saturating_add(1)) {
         let Some(word) = analysis.word(position) else {
             continue;
@@ -540,7 +540,12 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
                 analysis.original_head_modern(&engine.lexicon, position),
             ) {
                 if head != modern {
-                    corrections.push((reading.clone(), original, modern.clone()));
+                    let limit = if modern == original {
+                        None
+                    } else {
+                        analysis.gap(&engine.lexicon, position, &modern)
+                    };
+                    corrections.push((reading.clone(), original, modern.clone(), limit));
                 }
             }
         }
@@ -555,8 +560,8 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
             engine.lexicon.add_learned(&reading, &modern, count);
         }
     }
-    for (reading, original, chosen) in corrections {
-        engine.learning.correct(&reading, &original, &chosen);
+    for (reading, original, chosen, limit) in corrections {
+        engine.learning.correct(&reading, &original, &chosen, limit);
     }
 }
 
