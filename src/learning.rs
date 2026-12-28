@@ -8,30 +8,38 @@ use std::path::PathBuf;
 pub struct Learning {
     path: Option<PathBuf>,
     counts: BTreeMap<(String, String), u32>,
+    corrections: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Learning {
     pub fn load(path: PathBuf) -> Self {
         let mut counts = BTreeMap::new();
+        let mut corrections: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         if let Ok(text) = fs::read_to_string(&path) {
             for line in text.lines() {
                 if line.is_empty() || line.starts_with('#') {
                     continue;
                 }
                 let mut fields = line.split('\t');
-                let (Some(reading), Some(modern), Some(count)) =
+                let (Some(reading), Some(modern), Some(third)) =
                     (fields.next(), fields.next(), fields.next())
                 else {
                     continue;
                 };
-                if let Ok(value) = count.parse() {
+                if let Ok(value) = third.parse() {
                     counts.insert((reading.to_string(), modern.to_string()), value);
+                } else if let Some(chosen) = third.strip_prefix('=') {
+                    corrections
+                        .entry(reading.to_string())
+                        .or_default()
+                        .insert(modern.to_string(), chosen.to_string());
                 }
             }
         }
         Learning {
             path: Some(path),
             counts,
+            corrections,
         }
     }
 
@@ -39,6 +47,7 @@ impl Learning {
         Learning {
             path: None,
             counts: BTreeMap::new(),
+            corrections: BTreeMap::new(),
         }
     }
 
@@ -59,11 +68,24 @@ impl Learning {
         count
     }
 
+    pub fn correct(&mut self, reading: &str, original: &str, chosen: &str) {
+        self.corrections
+            .entry(reading.to_string())
+            .or_default()
+            .insert(original.to_string(), chosen.to_string());
+        self.save();
+    }
+
     fn save(&self) {
         let Some(path) = &self.path else { return };
         let mut text = String::from("# reading\tmodern\tcount\n");
         for ((reading, modern), count) in &self.counts {
             text.push_str(&format!("{reading}\t{modern}\t{count}\n"));
+        }
+        for (reading, heads) in &self.corrections {
+            for (original, chosen) in heads {
+                text.push_str(&format!("{reading}\t{original}\t={chosen}\n"));
+            }
         }
         let _ = fs::write(path, text);
     }
@@ -86,5 +108,16 @@ impl Preference for Learning {
             .copied()
             .unwrap_or(0);
         count.min(3) * 1200
+    }
+
+    fn correction(&self, reading: &str, head: &str) -> Option<&str> {
+        self.corrections
+            .get(reading)
+            .and_then(|heads| heads.get(head))
+            .map(String::as_str)
+    }
+
+    fn has_corrections(&self) -> bool {
+        !self.corrections.is_empty()
     }
 }
