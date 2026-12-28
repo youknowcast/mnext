@@ -559,7 +559,12 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
     for (reading, modern, add_word) in pairs {
         let count = engine.learning.record(&reading, &modern);
         if add_word {
-            engine.lexicon.add_learned(&reading, &modern, count);
+            let lowered = engine.lexicon.add_learned(&reading, &modern, count);
+            for (span, _, chosen, limit) in corrections.iter_mut() {
+                if *span == reading && *chosen == modern {
+                    *limit = limit.map(|limit| limit.saturating_sub(lowered));
+                }
+            }
         }
     }
     for (reading, original, chosen, limit) in corrections {

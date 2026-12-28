@@ -503,9 +503,9 @@ impl Analysis {
             scorer,
             preference,
         );
-        if let Some(head) = list.first().copied() {
-            self.segments[position].word = head;
-            match head.index() {
+        if !list.is_empty() {
+            self.segments[position].word = original_head;
+            match original_head.index() {
                 Some(index) => {
                     let entry = lexicon.entry(index);
                     self.segments[position].lid = entry.lid;

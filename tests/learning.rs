@@ -87,6 +87,13 @@ fn first(engine: *mut capi::Engine, reading: &str) -> String {
     surface
 }
 
+fn reading_text(engine: *mut capi::Engine, reading: &str, profile: i32) -> String {
+    let analysis = analyze_reading(engine, reading);
+    let text = take(unsafe { capi::mnext_text(engine, analysis, profile) });
+    unsafe { capi::mnext_analysis_free(analysis) };
+    text
+}
+
 fn choose_target(engine: *mut capi::Engine, analysis: *mut Analysis, segment: i32, target: &str) {
     let count = unsafe { capi::mnext_candidate_count(analysis, segment) };
     let index = (0..count)
@@ -623,6 +630,67 @@ fn a_dictionary_kana_word_wins_from_the_next_conversion() {
     assert_ne!(before, "ネコ");
     commit_choice(engine, "ねこ", 0, "ネコ");
     assert_eq!(first(engine, "ねこ"), "ネコ");
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn resizing_applies_corrections_to_both_segments() {
+    let directory = temp_dir("resize-both");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+    let reading = "にほんごにゅうりょく";
+
+    let analysis = analyze_reading(engine, reading);
+    unsafe { capi::mnext_resize(engine, analysis, -1) };
+    assert_eq!(span_index(analysis, "にほん"), 0);
+    assert_eq!(span_index(analysis, "ごにゅうりょく"), 1);
+    let left_before = take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, 0, 1) });
+    let right_before = take(unsafe { capi::mnext_candidate_surface(engine, analysis, 1, 0, 1) });
+    assert_ne!(left_before, "二本");
+    assert_ne!(right_before, "御入力");
+    choose_target(engine, analysis, 0, "二本");
+    choose_target(engine, analysis, 1, "御入力");
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+
+    let analysis = analyze_reading(engine, reading);
+    unsafe { capi::mnext_resize(engine, analysis, -1) };
+    let left = take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, 0, 1) });
+    let right = take(unsafe { capi::mnext_candidate_surface(engine, analysis, 1, 0, 1) });
+    assert_eq!(left, "二本");
+    assert_eq!(right, "御入力");
+    unsafe { capi::mnext_analysis_free(analysis) };
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_long_kana_word_does_not_reach_stronger_sentences() {
+    let directory = temp_dir("long-kana");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+    let strong = "しんちんたいしゃする";
+    let before = reading_text(engine, strong, 1);
+
+    for _ in 0..2 {
+        let analysis = analyze_reading(engine, "しんちんたいしゃ");
+        unsafe { capi::mnext_choose_katakana(engine, analysis, 0) };
+        unsafe { capi::mnext_learn(engine, analysis) };
+        unsafe { capi::mnext_analysis_free(analysis) };
+    }
+    assert_eq!(first(engine, "しんちんたいしゃ"), "シンチンタイシャ");
+    assert_eq!(reading_text(engine, strong, 1), before);
+
+    commit_choice(engine, "しんちんたいしゃ", 0, "新陳代謝");
+    assert_eq!(first(engine, "しんちんたいしゃ"), "新陳代謝");
+    let analysis = analyze_reading(engine, "しんちんたいしゃ");
+    unsafe { capi::mnext_choose_katakana(engine, analysis, 0) };
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+    assert_eq!(first(engine, "しんちんたいしゃ"), "シンチンタイシャ");
+    assert_eq!(reading_text(engine, strong, 1), before);
+
     unsafe { capi::mnext_engine_free(engine) };
     fs::remove_dir_all(&directory).unwrap();
 }
