@@ -14,8 +14,11 @@ pub struct Analysis {
     pub choices: Vec<usize>,
     pub current: usize,
     original_heads: Vec<Word>,
+    contexts: Vec<Context>,
     whole: bool,
 }
+
+type Context = (Option<Segment>, Option<Segment>);
 
 const WHOLE_LIMIT: usize = 12;
 
@@ -28,11 +31,20 @@ pub fn analyze(
     let path = best_path(lexicon, reading, scorer, &NoPreference)?;
     let mut candidates = Vec::with_capacity(path.len());
     let mut original_heads = Vec::with_capacity(path.len());
+    let mut contexts = Vec::with_capacity(path.len());
     for position in 0..path.len() {
-        let (list, head, _) =
-            ordered_candidates(lexicon, reading, &path, position, scorer, preference);
+        let context = context_of(&path, position);
+        let (list, head, _) = ordered_candidates(
+            lexicon,
+            reading,
+            path[position],
+            context,
+            scorer,
+            preference,
+        );
         candidates.push(list);
         original_heads.push(head);
+        contexts.push(context);
     }
     let choices = vec![0; path.len()];
     Some(Analysis {
@@ -42,6 +54,7 @@ pub fn analyze(
         choices,
         current: 0,
         original_heads,
+        contexts,
         whole: false,
     })
 }
@@ -69,7 +82,7 @@ pub fn analyze_single(
         rid: unknown::GENERAL_NOUN_RID,
     };
     let (list, original_head, _) =
-        ordered_candidates(lexicon, reading, &[segment], 0, scorer, preference);
+        ordered_candidates(lexicon, reading, segment, (None, None), scorer, preference);
     let head = *list.first()?;
     segment.word = head;
     if let Some(index) = head.index() {
@@ -84,24 +97,27 @@ pub fn analyze_single(
         choices: vec![0],
         current: 0,
         original_heads: vec![original_head],
+        contexts: vec![(None, None)],
         whole: false,
     })
+}
+
+fn context_of(segments: &[Segment], position: usize) -> Context {
+    (
+        position.checked_sub(1).map(|index| segments[index]),
+        segments.get(position + 1).copied(),
+    )
 }
 
 fn ordered_candidates(
     lexicon: &Lexicon,
     reading: &str,
-    segments: &[Segment],
-    position: usize,
+    segment: Segment,
+    (previous, next): Context,
     scorer: &dyn Scorer,
     preference: &dyn Preference,
 ) -> (Vec<Word>, Word, Vec<Option<u32>>) {
-    let Some(segment) = segments.get(position) else {
-        return (Vec::new(), Word::Katakana, Vec::new());
-    };
     let span = &reading[segment.begin..segment.end];
-    let previous = position.checked_sub(1).map(|index| segments[index]);
-    let next = segments.get(position + 1).copied();
     let mut scored: Vec<(u32, usize)> = Vec::new();
     let mut original: Option<(u32, usize)> = None;
     let mut raws: Vec<(usize, u32)> = Vec::new();
@@ -326,13 +342,14 @@ impl Analysis {
         segment: usize,
         modern: &str,
     ) -> Option<(String, Option<u32>)> {
-        let position = self.segments.get(segment)?;
+        let position = *self.segments.get(segment)?;
+        let context = *self.contexts.get(segment)?;
         let reading = &self.reading[position.begin..position.end];
         let (list, head, gaps) = ordered_candidates(
             lexicon,
             &self.reading,
-            &self.segments,
-            segment,
+            position,
+            context,
             scorer,
             &NoPreference,
         );
@@ -489,6 +506,7 @@ impl Analysis {
             self.candidates.remove(position + 1);
             self.choices.remove(position + 1);
             self.original_heads.remove(position + 1);
+            self.contexts.remove(position + 1);
             self.refresh(lexicon, scorer, preference, position);
             return true;
         }
@@ -509,11 +527,12 @@ impl Analysis {
         preference: &dyn Preference,
         position: usize,
     ) {
+        let context = context_of(&self.segments, position);
         let (list, original_head, _) = ordered_candidates(
             lexicon,
             &self.reading,
-            &self.segments,
-            position,
+            self.segments[position],
+            context,
             scorer,
             preference,
         );
@@ -534,5 +553,6 @@ impl Analysis {
         self.candidates[position] = list;
         self.choices[position] = 0;
         self.original_heads[position] = original_head;
+        self.contexts[position] = context;
     }
 }

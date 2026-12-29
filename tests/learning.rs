@@ -691,6 +691,123 @@ fn resizing_applies_corrections_to_both_segments() {
 }
 
 #[test]
+fn a_correction_made_after_resizing_comes_back_with_the_same_resize() {
+    for (index, (reading, at, delta, span, target)) in [
+        ("きょうはいしゃにいく", 1, 3, "きょう", "きょう"),
+        ("しんぶんいち", 0, -2, "しん", "真"),
+        ("きょうはくるまでまつ", 2, -1, "くる", "来る"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let directory = temp_dir(&format!("resize-beside-{index}"));
+        let learning = directory.join("learning.tsv");
+        let engine = new_engine(&learning);
+        let resized = || {
+            let analysis = analyze_reading(engine, reading);
+            unsafe { capi::mnext_shift(analysis, at) };
+            unsafe { capi::mnext_resize(engine, analysis, delta) };
+            analysis
+        };
+
+        let analysis = resized();
+        let segment = span_index(analysis, span);
+        let before =
+            take(unsafe { capi::mnext_candidate_surface(engine, analysis, segment, 0, 1) });
+        assert_ne!(before, target, "{reading}");
+        choose_target(engine, analysis, segment, target);
+        unsafe { capi::mnext_learn(engine, analysis) };
+        unsafe { capi::mnext_analysis_free(analysis) };
+
+        let analysis = resized();
+        let after = take(unsafe { capi::mnext_candidate_surface(engine, analysis, segment, 0, 1) });
+        assert_eq!(after, target, "{reading}");
+        unsafe { capi::mnext_analysis_free(analysis) };
+        unsafe { capi::mnext_engine_free(engine) };
+        fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+#[test]
+fn a_dictionary_candidate_chosen_once_comes_first_with_the_same_operations() {
+    let directory = temp_dir("repeat");
+    let learning = directory.join("learning.tsv");
+    let engine = new_engine(&learning);
+    let resizes: [&[(i32, i32)]; 7] = [
+        &[],
+        &[(0, -1)],
+        &[(0, 1)],
+        &[(0, -2)],
+        &[(1, -1)],
+        &[(1, 1)],
+        &[(1, 3)],
+    ];
+    let mut checked = 0;
+    for reading in [
+        "きょうはいしゃにいく",
+        "しんぶんいち",
+        "にほんごにゅうりょく",
+        "しようするまえに",
+        "きかんがながい",
+        "それいがい",
+    ] {
+        for resize in resizes {
+            let open = || {
+                let analysis = analyze_reading(engine, reading);
+                let mut at = 0;
+                for &(target, delta) in resize {
+                    unsafe { capi::mnext_shift(analysis, target - at) };
+                    at = target;
+                    unsafe { capi::mnext_resize(engine, analysis, delta) };
+                }
+                analysis
+            };
+            let surface = |analysis: *mut Analysis, segment: i32, candidate: i32| {
+                take(unsafe {
+                    capi::mnext_candidate_surface(engine, analysis, segment, candidate, 1)
+                })
+            };
+            let analysis = open();
+            let segments = unsafe { capi::mnext_segment_count(analysis) };
+            unsafe { capi::mnext_analysis_free(analysis) };
+            for segment in 0..segments {
+                for candidate in 1..4 {
+                    let analysis = open();
+                    let known = unsafe { &*analysis }
+                        .candidates
+                        .get(segment as usize)
+                        .and_then(|list| list.get(candidate as usize))
+                        .is_some_and(|word| word.index().is_some());
+                    let span = take(unsafe { capi::mnext_segment_reading(analysis, segment) });
+                    let target = surface(analysis, segment, candidate);
+                    if !known || target == surface(analysis, segment, 0) {
+                        unsafe { capi::mnext_analysis_free(analysis) };
+                        continue;
+                    }
+                    unsafe { capi::mnext_choose(analysis, segment, candidate) };
+                    unsafe { capi::mnext_learn(engine, analysis) };
+                    unsafe { capi::mnext_analysis_free(analysis) };
+
+                    let analysis = open();
+                    let place = format!("{reading} {resize:?} {span}");
+                    assert_eq!(
+                        take(unsafe { capi::mnext_segment_reading(analysis, segment) }),
+                        span,
+                        "{place}"
+                    );
+                    assert_eq!(surface(analysis, segment, 0), target, "{place}");
+                    unsafe { capi::mnext_analysis_free(analysis) };
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 100, "{checked}");
+    unsafe { capi::mnext_engine_free(engine) };
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn a_long_kana_word_does_not_reach_stronger_sentences() {
     let directory = temp_dir("long-kana");
     let learning = directory.join("learning.tsv");
