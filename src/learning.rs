@@ -71,10 +71,15 @@ impl Learning {
     }
 
     pub fn correct(&mut self, reading: &str, original: &str, chosen: &str, limit: Option<u32>) {
-        self.corrections
-            .entry(reading.to_string())
-            .or_default()
-            .insert(original.to_string(), (chosen.to_string(), limit));
+        let heads = self.corrections.entry(reading.to_string()).or_default();
+        let limit = match heads.get(original) {
+            Some((known, wider)) if known == chosen => match (*wider, limit) {
+                (Some(wider), Some(limit)) => Some(wider.max(limit)),
+                _ => None,
+            },
+            _ => limit,
+        };
+        heads.insert(original.to_string(), (chosen.to_string(), limit));
         self.save();
     }
 

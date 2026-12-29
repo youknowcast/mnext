@@ -80,6 +80,31 @@ fn analyze_reading(engine: *mut capi::Engine, reading: &str) -> *mut Analysis {
     analysis
 }
 
+fn analyze_single(engine: *mut capi::Engine, reading: &str) -> *mut Analysis {
+    let reading = CString::new(reading).expect("cstring");
+    let analysis = unsafe { capi::mnext_analyze_single(engine, reading.as_ptr()) };
+    assert!(!analysis.is_null(), "{reading:?}");
+    analysis
+}
+
+fn first_single(engine: *mut capi::Engine, reading: &str) -> String {
+    let analysis = analyze_single(engine, reading);
+    let surface = take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, 0, 1) });
+    unsafe { capi::mnext_analysis_free(analysis) };
+    surface
+}
+
+fn choose_single(engine: *mut capi::Engine, reading: &str, katakana: bool) {
+    let analysis = analyze_single(engine, reading);
+    if katakana {
+        unsafe { capi::mnext_choose_katakana(engine, analysis, 0) };
+    } else {
+        unsafe { capi::mnext_choose_hiragana(engine, analysis, 0) };
+    }
+    unsafe { capi::mnext_learn(engine, analysis) };
+    unsafe { capi::mnext_analysis_free(analysis) };
+}
+
 fn first(engine: *mut capi::Engine, reading: &str) -> String {
     let analysis = analyze_reading(engine, reading);
     let surface = take(unsafe { capi::mnext_candidate_surface(engine, analysis, 0, 0, 1) });
@@ -693,6 +718,125 @@ fn a_long_kana_word_does_not_reach_stronger_sentences() {
 
     unsafe { capi::mnext_engine_free(engine) };
     fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn same_reading_segments_keep_the_wider_limit() {
+    for (index, reading) in [
+        "しようするまえにしようをもうしこむ",
+        "しようをもうしこむまえにしようする",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let directory = temp_dir(&format!("same-reading-{index}"));
+        let learning = directory.join("learning.tsv");
+        let mut engine = new_engine(&learning);
+        let analysis = analyze_reading(engine, reading);
+        let segments = unsafe { capi::mnext_segment_count(analysis) };
+        let positions: Vec<i32> = (0..segments)
+            .filter(|&segment| {
+                take(unsafe { capi::mnext_segment_reading(analysis, segment) }) == "しよう"
+            })
+            .collect();
+        assert_eq!(positions.len(), 2);
+        for &position in &positions {
+            let before =
+                take(unsafe { capi::mnext_candidate_surface(engine, analysis, position, 0, 1) });
+            assert_ne!(before, "試用");
+        }
+        for &position in &positions {
+            choose_target(engine, analysis, position, "試用");
+        }
+        unsafe { capi::mnext_learn(engine, analysis) };
+        unsafe { capi::mnext_analysis_free(analysis) };
+
+        let analysis = analyze_reading(engine, reading);
+        for &position in &positions {
+            let head =
+                take(unsafe { capi::mnext_candidate_surface(engine, analysis, position, 0, 1) });
+            assert_eq!(head, "試用", "{reading}");
+        }
+        unsafe { capi::mnext_analysis_free(analysis) };
+
+        unsafe { capi::mnext_engine_free(engine) };
+        engine = new_engine(&learning);
+        let analysis = analyze_reading(engine, reading);
+        for &position in &positions {
+            let head =
+                take(unsafe { capi::mnext_candidate_surface(engine, analysis, position, 0, 1) });
+            assert_eq!(head, "試用", "{reading}");
+        }
+        unsafe { capi::mnext_analysis_free(analysis) };
+        unsafe { capi::mnext_engine_free(engine) };
+        fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+#[test]
+fn learned_hiragana_stays_first_after_reloading() {
+    for reading in ["もふもふ", "みどりのくるま"] {
+        let directory = temp_dir(reading);
+        let learning = directory.join("learning.tsv");
+        let mut engine = new_engine(&learning);
+        for _ in 0..3 {
+            choose_single(engine, reading, true);
+        }
+        for _ in 0..2 {
+            choose_single(engine, reading, false);
+        }
+        assert_eq!(first_single(engine, reading), reading);
+
+        unsafe { capi::mnext_engine_free(engine) };
+        engine = new_engine(&learning);
+        assert_eq!(first_single(engine, reading), reading);
+        unsafe { capi::mnext_engine_free(engine) };
+        fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+#[test]
+fn learned_katakana_stays_first_after_reloading() {
+    for (reading, katakana) in [
+        ("もふもふ", "モフモフ"),
+        ("みどりのくるま", "ミドリノクルマ"),
+    ] {
+        let directory = temp_dir(reading);
+        let learning = directory.join("learning.tsv");
+        let mut engine = new_engine(&learning);
+        for _ in 0..3 {
+            choose_single(engine, reading, false);
+        }
+        for _ in 0..2 {
+            choose_single(engine, reading, true);
+        }
+        assert_eq!(first_single(engine, reading), katakana);
+
+        unsafe { capi::mnext_engine_free(engine) };
+        engine = new_engine(&learning);
+        assert_eq!(first_single(engine, reading), katakana);
+        unsafe { capi::mnext_engine_free(engine) };
+        fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+#[test]
+fn one_confirmation_each_puts_hiragana_first_after_reloading() {
+    let reading = "もふもふ";
+    for (index, kata_first) in [true, false].into_iter().enumerate() {
+        let directory = temp_dir(&format!("one-each-{index}"));
+        let learning = directory.join("learning.tsv");
+        let mut engine = new_engine(&learning);
+        choose_single(engine, reading, kata_first);
+        choose_single(engine, reading, !kata_first);
+        assert_eq!(first_single(engine, reading), reading);
+
+        unsafe { capi::mnext_engine_free(engine) };
+        engine = new_engine(&learning);
+        assert_eq!(first_single(engine, reading), reading);
+        unsafe { capi::mnext_engine_free(engine) };
+        fs::remove_dir_all(&directory).unwrap();
+    }
 }
 
 #[test]

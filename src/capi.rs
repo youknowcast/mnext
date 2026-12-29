@@ -525,7 +525,7 @@ pub unsafe extern "C" fn mnext_text(
 
 fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
     let mut pairs: Vec<(String, String, bool)> = Vec::new();
-    let mut corrections: Vec<(String, String, String, Option<u32>)> = Vec::new();
+    let mut picks: Vec<(usize, String, String)> = Vec::new();
     for position in 0..analysis.segment_count().min(last.saturating_add(1)) {
         let Some(word) = analysis.word(position) else {
             continue;
@@ -542,12 +542,7 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
                 let remembered =
                     modern == original || !matches!(word, Word::Hiragana | Word::Katakana);
                 if head != modern && remembered {
-                    let limit = if modern == original {
-                        None
-                    } else {
-                        analysis.gap(&engine.lexicon, position, &modern)
-                    };
-                    corrections.push((reading.clone(), original, modern.clone(), limit));
+                    picks.push((position, reading.clone(), modern.clone()));
                 }
             }
         }
@@ -559,16 +554,15 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
     for (reading, modern, add_word) in pairs {
         let count = engine.learning.record(&reading, &modern);
         if add_word {
-            let lowered = engine.lexicon.add_learned(&reading, &modern, count);
-            for (span, _, chosen, limit) in corrections.iter_mut() {
-                if *span == reading && *chosen == modern {
-                    *limit = limit.map(|limit| limit.saturating_sub(lowered));
-                }
-            }
+            engine.lexicon.add_learned(&reading, &modern, count);
         }
     }
-    for (reading, original, chosen, limit) in corrections {
-        engine.learning.correct(&reading, &original, &chosen, limit);
+    for (position, reading, chosen) in picks {
+        if let Some((original, limit)) =
+            analysis.correction(&engine.lexicon, &engine.connection, position, &chosen)
+        {
+            engine.learning.correct(&reading, &original, &chosen, limit);
+        }
     }
 }
 

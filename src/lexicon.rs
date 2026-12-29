@@ -277,16 +277,26 @@ impl Lexicon {
             .any(|word| word.reading == reading && word.modern == modern)
     }
 
-    pub fn add_learned(&mut self, reading: &str, modern: &str, count: u32) -> u32 {
+    pub fn order(&self, index: usize) -> (usize, &str) {
+        let learned_at = self.entry_count + self.user.len();
+        match index
+            .checked_sub(learned_at)
+            .and_then(|position| self.learned.get(position))
+        {
+            Some((word, _)) => (learned_at, word.modern.as_str()),
+            None => (index, ""),
+        }
+    }
+
+    pub fn add_learned(&mut self, reading: &str, modern: &str, count: u32) {
         let cost = words::learned_cost(reading, count);
         if let Some((_, known)) = self
             .learned
             .iter_mut()
             .find(|(word, _)| word.reading == reading && word.modern == modern)
         {
-            let lowered = known.saturating_sub(cost);
             *known = cost;
-            return lowered;
+            return;
         }
         let (kyu, maruya) = self.orthography.derive(reading, modern);
         let word = UserWord {
@@ -296,7 +306,6 @@ impl Lexicon {
             maruya,
         };
         self.learned.push((word, cost));
-        0
     }
 
     pub fn hiragana_surface(&self, reading: &str, profile: Profile) -> String {
