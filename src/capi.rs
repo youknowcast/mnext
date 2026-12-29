@@ -525,6 +525,7 @@ pub unsafe extern "C" fn mnext_text(
 
 fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
     let mut pairs: Vec<(String, String, bool)> = Vec::new();
+    let mut picks: Vec<(usize, String, String)> = Vec::new();
     for position in 0..analysis.segment_count().min(last.saturating_add(1)) {
         let Some(word) = analysis.word(position) else {
             continue;
@@ -533,6 +534,18 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
             continue;
         };
         let reading = analysis.segment_reading(position).to_string();
+        if !analysis.is_whole() {
+            if let (Some(head), Some(original)) = (
+                analysis.candidate_modern_at(&engine.lexicon, position, 0),
+                analysis.original_head_modern(&engine.lexicon, position),
+            ) {
+                let remembered =
+                    modern == original || !matches!(word, Word::Hiragana | Word::Katakana);
+                if head != modern && remembered {
+                    picks.push((position, reading.clone(), modern.clone()));
+                }
+            }
+        }
         let add_word = learning::qualifies(&engine.lexicon, &reading, &modern);
         if add_word || !matches!(word, Word::Hiragana | Word::Katakana) {
             pairs.push((reading, modern, add_word));
@@ -542,6 +555,13 @@ fn learn_through(engine: &mut Engine, analysis: &Analysis, last: usize) {
         let count = engine.learning.record(&reading, &modern);
         if add_word {
             engine.lexicon.add_learned(&reading, &modern, count);
+        }
+    }
+    for (position, reading, chosen) in picks {
+        if let Some((original, limit)) =
+            analysis.correction(&engine.lexicon, &engine.connection, position, &chosen)
+        {
+            engine.learning.correct(&reading, &original, &chosen, limit);
         }
     }
 }

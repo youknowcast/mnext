@@ -277,6 +277,17 @@ impl Lexicon {
             .any(|word| word.reading == reading && word.modern == modern)
     }
 
+    pub fn order(&self, index: usize) -> (usize, &str) {
+        let learned_at = self.entry_count + self.user.len();
+        match index
+            .checked_sub(learned_at)
+            .and_then(|position| self.learned.get(position))
+        {
+            Some((word, _)) => (learned_at, word.modern.as_str()),
+            None => (index, ""),
+        }
+    }
+
     pub fn add_learned(&mut self, reading: &str, modern: &str, count: u32) {
         let cost = words::learned_cost(reading, count);
         if let Some((_, known)) = self

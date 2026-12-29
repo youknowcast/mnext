@@ -37,6 +37,14 @@ pub struct Segment {
 
 pub trait Preference {
     fn bonus(&self, reading: &str, modern: &str) -> u32;
+
+    fn correction(&self, _reading: &str, _head: &str) -> Option<(&str, Option<u32>)> {
+        None
+    }
+
+    fn has_corrections(&self) -> bool {
+        false
+    }
 }
 
 pub struct NoPreference;
